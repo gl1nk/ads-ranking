@@ -10,6 +10,8 @@
 - [Архитектура и источники подхода](docs/architecture.md)
 - [План работ и состояние проекта](docs/plan.md)
 - [Журнал экспериментов](docs/experiments.md)
-- [Куда положить данные](data/README.md)
 
+## Данные
+
+Распакуй в `data/` файлы задания `train.csv.gz`, `test.csv.gz`, `sample_submission.csv`, `packed_sample_submission.csv` и `pack_submission.py`.
 Исходные данные, веса моделей и файлы отправок хранятся локально.

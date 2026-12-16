@@ -1,6 +1,5 @@
 # Local datasets, predictions, and trained models
-/data/*
-!/data/README.md
+/data/
 /artifacts/
 /outputs/
 DS Bootcamp Classic ML + LLM*.zip
