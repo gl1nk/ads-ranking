@@ -1,0 +1,35 @@
+# Local datasets, predictions, and trained models
+/data/*
+!/data/README.md
+/artifacts/
+/outputs/
+DS Bootcamp Classic ML + LLM*.zip
+train.csv.gz
+test.csv.gz
+sample_submission.csv
+packed_sample_submission.csv
+submission*.csv
+submission*-top10.txt
+catboost_info/
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+*.egg-info/
+/build/
+/dist/
+
+# Local configuration and editor files
+.env
+.env.*
+!.env.example
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
