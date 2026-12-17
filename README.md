@@ -88,3 +88,11 @@ python -m ranking.compare --text query_title_trigram_overlap --compare-libraries
 ```
 
 Файл `artifacts/catboost-day3-query_title_trigram_overlap-lightgbm.json` содержит результаты обеих моделей, разницу между ними и параметры обучения.
+
+## Финальная локальная проверка
+
+```bash
+python -m ranking.compare --final-check
+```
+
+YetiRank на 17 признаках обучается на днях 0–2 и оценивается на отложенном дне 4. День 3 служит зазором. На дне 4 NDCG@10 равен 0.29143650 у YetiRank и 0.26356362 у `pctr`. Отчёт с параметрами и размерами выборок сохраняется в `artifacts/catboost-day4-final-check.json`.

@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 from catboost import CatBoostRanker, CatBoostRegressor, Pool
 
-from ranking.data import load_labeled_days
+from ranking.data import DEVELOPMENT_SPLIT, FINAL_SPLIT, load_labeled_days, split_labeled_days
 from ranking.features import (
     pctr_rank,
     price_to_search_median,
@@ -17,8 +17,7 @@ from ranking.features import (
 from ranking.metrics import ndcg_at_10_by_search
 
 
-_TRAIN_DAYS = (0, 1)
-_VALIDATION_DAY = 3
+_DEFAULT_ITERATIONS = 150
 _CATEGORICAL_FEATURES = ["category", "location_id"]
 _BASE_FEATURE_DTYPES = {
     "pctr": "float64",
@@ -67,8 +66,17 @@ def _evaluate_predictions(
 def compare_models(
     path: Path, iterations: int, threads: int, context: str | None = None,
     *, text: str | None = None, compare_objectives: bool = False,
-    without_history: bool = False, compare_libraries: bool = False,
+    without_history: bool = False, compare_libraries: bool = False, final_check: bool = False,
 ) -> dict:
+    if final_check:
+        if (
+            context is not None or text is not None or without_history
+            or compare_objectives or compare_libraries
+        ):
+            raise ValueError("--final-check uses the selected 17-feature YetiRank configuration")
+        if iterations != _DEFAULT_ITERATIONS:
+            raise ValueError(f"--final-check uses {_DEFAULT_ITERATIONS} iterations")
+        text = "query_title_trigram_overlap"
     if context is not None and text is not None:
         raise ValueError("choose one context or text feature")
     if compare_objectives and compare_libraries:
@@ -81,7 +89,8 @@ def compare_models(
         feature_dtypes = feature_dtypes | _HISTORY_FEATURE_DTYPES
     features = list(feature_dtypes)
     input_dtypes = feature_dtypes | _TEXT_DTYPES if text is not None else feature_dtypes
-    data = load_labeled_days(path, (*_TRAIN_DAYS, _VALIDATION_DAY), input_dtypes)
+    train_days, validation_day = FINAL_SPLIT if final_check else DEVELOPMENT_SPLIT
+    data = load_labeled_days(path, (*train_days, validation_day), input_dtypes)
     for column in _CATEGORICAL_FEATURES:
         data[column] = data[column].replace("", "__missing__")
     if context is not None:
@@ -96,8 +105,7 @@ def compare_models(
         data = data.drop(columns=list(_TEXT_DTYPES))
         features.extend(text_features)
 
-    train = data.loc[data["day"].isin(_TRAIN_DAYS)].sort_values(["search_id", "item_id"])
-    validation = data.loc[data["day"].eq(_VALIDATION_DAY)]
+    train, validation = split_labeled_days(data, train_days, validation_day)
     if not train["target"].isin([0, 1, 3]).all():
         raise ValueError("training target must be one of 0, 1, 3")
 
@@ -106,6 +114,14 @@ def compare_models(
     if baseline.empty:
         raise ValueError("no validation searches have a positive target")
     baseline_score = float(baseline.mean())
+    if final_check:
+        days = ", ".join(map(str, train_days))
+        print(f"Training days: {days} ({len(train)} candidates)", flush=True)
+        print(
+            f"Validation day: {validation_day} "
+            f"({len(validation)} candidates, {len(baseline)} evaluated searches)",
+            flush=True,
+        )
     print(f"pctr NDCG@10 = {baseline_score:.8f}", flush=True)
 
     train_pool = Pool(
@@ -135,7 +151,7 @@ def compare_models(
             ("YetiRank", CatBoostRanker, _YETIRANK_LOSS),
             ("LambdaMart", CatBoostRanker, _LAMBDAMART_LOSS),
         ]
-    elif compare_libraries:
+    elif compare_libraries or final_check:
         models = [("YetiRank", CatBoostRanker, _YETIRANK_LOSS)]
     else:
         models = [("CatBoostRanker", CatBoostRanker, _YETIRANK_LOSS)]
@@ -197,12 +213,12 @@ def compare_models(
         "catboost_version": catboost.__version__,
         "pandas_version": pd.__version__,
         "training": {
-            "days": _TRAIN_DAYS,
+            "days": train_days,
             "candidates": len(train),
             "searches": train["search_id"].nunique(),
         },
         "validation": {
-            "day": _VALIDATION_DAY,
+            "day": validation_day,
             "candidates": len(validation),
             "searches": validation["search_id"].nunique(),
             "evaluated_searches": len(baseline),
@@ -216,9 +232,9 @@ def compare_models(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Compare ranking models on day 3.")
+    parser = argparse.ArgumentParser(description="Run local ranking experiments or the final holdout check.")
     parser.add_argument("--train", type=Path, default=Path("data/train.csv.gz"))
-    parser.add_argument("--iterations", type=int, default=150)
+    parser.add_argument("--iterations", type=int, default=_DEFAULT_ITERATIONS)
     parser.add_argument("--threads", type=int, default=8)
     feature_group = parser.add_mutually_exclusive_group()
     feature_group.add_argument("--context", choices=_CONTEXT_FEATURES, help="add one context feature")
@@ -229,6 +245,9 @@ def main() -> None:
     )
     comparison_group.add_argument(
         "--compare-libraries", action="store_true", help="compare CatBoost YetiRank and LightGBM"
+    )
+    comparison_group.add_argument(
+        "--final-check", action="store_true", help="evaluate the selected YetiRank on day 4"
     )
     parser.add_argument("--without-history", action="store_true", help="exclude all viewing history features")
     parser.add_argument("--output", type=Path)
@@ -243,7 +262,11 @@ def main() -> None:
         suffix += "-objectives"
     if args.compare_libraries:
         suffix += "-lightgbm"
-    output = args.output or Path(f"artifacts/catboost-day3{suffix}.json")
+    default_output = (
+        Path("artifacts/catboost-day4-final-check.json") if args.final_check
+        else Path(f"artifacts/catboost-day{DEVELOPMENT_SPLIT[1]}{suffix}.json")
+    )
+    output = args.output or default_output
     if output.exists():
         parser.error(f"{output} already exists. Pass a new --output path.")
 
@@ -252,6 +275,7 @@ def main() -> None:
             args.train, args.iterations, args.threads, args.context,
             text=args.text, compare_objectives=args.compare_objectives,
             without_history=args.without_history, compare_libraries=args.compare_libraries,
+            final_check=args.final_check,
         )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)

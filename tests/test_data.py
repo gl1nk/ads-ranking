@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from ranking.data import load_labeled_days
+from ranking.data import FINAL_SPLIT, load_labeled_days, split_labeled_days
 
 
 class LoadLabeledDaysTest(unittest.TestCase):
@@ -35,3 +35,17 @@ class LoadLabeledDaysTest(unittest.TestCase):
     def test_rejects_a_requested_day_with_no_rows(self):
         with self.assertRaisesRegex(ValueError, "no candidates"):
             self.load("a,1,0,1,0.2,1\n", (0, 3))
+
+    def test_final_split_keeps_day_four_separate_and_excludes_day_three(self):
+        train_days, validation_day = FINAL_SPLIT
+        data = self.load(
+            "val,2,4,0,0.4,1\nb,1,1,1,0.2,1\na,2,0,0,0.1,1\n"
+            "gap,1,3,3,0.3,1\na,10,0,1,0.2,1\nc,1,2,1,0.3,1\nval,1,4,3,0.2,1\n",
+            (*train_days, validation_day),
+        )
+        train, validation = split_labeled_days(data, train_days, validation_day)
+        self.assertEqual(train["day"].tolist(), [0, 0, 1, 2])
+        self.assertEqual(train["item_id"].tolist(), ["10", "2", "1", "1"])
+        self.assertEqual(validation["day"].tolist(), [4, 4])
+        self.assertEqual(validation["item_id"].tolist(), ["2", "1"])
+        self.assertEqual(set(train["search_id"]) & set(validation["search_id"]), set())
