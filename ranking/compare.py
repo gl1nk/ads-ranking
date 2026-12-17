@@ -7,6 +7,7 @@ import pandas as pd
 from catboost import CatBoostRanker, CatBoostRegressor, Pool
 
 from ranking.data import load_labeled_days
+from ranking.features import pctr_rank, price_to_search_median
 from ranking.metrics import ndcg_at_10_by_search
 
 
@@ -31,13 +32,22 @@ _FEATURE_DTYPES = {
     "price_vs_user_logcat_median_7d": "float64",
 }
 _RANKING_LOSS = "YetiRank:mode=NDCG;top=10;dcg_type=Base;dcg_denominator=LogPosition"
+_CONTEXT_FEATURES = {
+    "pctr_rank": pctr_rank,
+    "price_to_search_median": price_to_search_median,
+}
 
 
-def compare_models(path: Path, iterations: int, threads: int) -> dict:
+def compare_models(
+    path: Path, iterations: int, threads: int, context: str | None = None
+) -> dict:
     features = list(_FEATURE_DTYPES)
     data = load_labeled_days(path, (*_TRAIN_DAYS, _VALIDATION_DAY), _FEATURE_DTYPES)
     for column in _CATEGORICAL_FEATURES:
         data[column] = data[column].replace("", "__missing__")
+    if context is not None:
+        data[context] = _CONTEXT_FEATURES[context](data)
+        features.append(context)
 
     train = data.loc[data["day"].isin(_TRAIN_DAYS)].sort_values(["search_id", "item_id"])
     validation = data.loc[data["day"].eq(_VALIDATION_DAY)]
@@ -73,7 +83,10 @@ def compare_models(path: Path, iterations: int, threads: int) -> dict:
         "allow_writing_files": False,
     }
     results = {"pctr": {"ndcg_at_10": baseline_score, "delta_vs_pctr": 0.0}}
-    for model_class, loss in [(CatBoostRegressor, "RMSE"), (CatBoostRanker, _RANKING_LOSS)]:
+    models = [(CatBoostRanker, _RANKING_LOSS)]
+    if context is None:
+        models.insert(0, (CatBoostRegressor, "RMSE"))
+    for model_class, loss in models:
         name = model_class.__name__
         print(f"Training {name} with {loss}", flush=True)
         model = model_class(loss_function=loss, verbose=25, **params)
@@ -118,22 +131,25 @@ def main() -> None:
     parser.add_argument("--train", type=Path, default=Path("data/train.csv.gz"))
     parser.add_argument("--iterations", type=int, default=150)
     parser.add_argument("--threads", type=int, default=8)
-    parser.add_argument("--output", type=Path, default=Path("artifacts/catboost-day3.json"))
+    parser.add_argument("--context", choices=_CONTEXT_FEATURES, help="add one feature to the ranker")
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.iterations < 1 or args.threads < 1:
         parser.error("--iterations and --threads must be positive")
-    if args.output.exists():
-        parser.error(f"{args.output} already exists. Pass a new --output path.")
+    suffix = f"-{args.context}" if args.context else ""
+    output = args.output or Path(f"artifacts/catboost-day3{suffix}.json")
+    if output.exists():
+        parser.error(f"{output} already exists. Pass a new --output path.")
 
     try:
-        report = compare_models(args.train, args.iterations, args.threads)
+        report = compare_models(args.train, args.iterations, args.threads, args.context)
         content = json.dumps(report, indent=2, allow_nan=False)
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        with args.output.open("x", encoding="utf-8") as file:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with output.open("x", encoding="utf-8") as file:
             file.write(content + "\n")
     except (OSError, ValueError, catboost.CatBoostError) as error:
         parser.error(str(error))
-    print(f"Saved metrics to {args.output}")
+    print(f"Saved metrics to {output}")
 
 
 if __name__ == "__main__":

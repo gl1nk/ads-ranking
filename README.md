@@ -37,3 +37,12 @@ python -m ranking.compare --output artifacts/catboost-day3.json
 ```
 
 Скрипт обучает регрессор и ранкер на днях 0–1 и оценивает обе модели и `pctr` на дне 3. В JSON сохраняются метрики, прирост к `pctr`, признаки, параметры и размеры выборок. Для повторного запуска укажи новый путь в `--output`. Результаты экспериментов также записываются в [журнале](docs/experiments.md).
+
+Для проверки контекста выдачи запускай тот же ранкер с одним дополнительным признаком.
+
+```bash
+python -m ranking.compare --context pctr_rank
+python -m ranking.compare --context price_to_search_median
+```
+
+Отчёт каждого запуска сохраняется в `artifacts/catboost-day3-<признак>.json`.
