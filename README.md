@@ -46,3 +46,11 @@ python -m ranking.compare --context price_to_search_median
 ```
 
 Отчёт каждого запуска сохраняется в `artifacts/catboost-day3-<признак>.json`.
+
+Для проверки совпадения слов запроса и заголовка запусти отдельный эксперимент.
+
+```bash
+python -m ranking.compare --text query_title_overlap
+```
+
+Он сохраняет отчёт в `artifacts/catboost-day3-query_title_overlap.json`.

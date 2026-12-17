@@ -2,7 +2,7 @@ import unittest
 
 import pandas as pd
 
-from ranking.features import pctr_rank, price_to_search_median
+from ranking.features import pctr_rank, price_to_search_median, query_title_overlap
 
 
 class SearchContextTest(unittest.TestCase):
@@ -30,3 +30,33 @@ class SearchContextTest(unittest.TestCase):
             "price": [0.0, None, 25.0, 0.0],
         })
         self.assertTrue(price_to_search_median(frame).isna().all())
+
+
+class QueryTitleOverlapTest(unittest.TestCase):
+    def test_counts_unique_words_ignoring_case_and_punctuation(self):
+        frame = pd.DataFrame({
+            "query": ["IPHONE, iPhone 13 128GB", "ШКАФ_угловой 3"],
+            "title": ["Apple iPhone-13", "Шкаф, угловой 3"],
+        }, index=[7, 2])
+        result = query_title_overlap(frame)
+        self.assertTrue(result.index.equals(frame.index))
+        self.assertAlmostEqual(result.iloc[0], 2 / 3)
+        self.assertEqual(result.iloc[1], 1.0)
+
+    def test_returns_zero_when_present_texts_have_no_shared_words(self):
+        frame = pd.DataFrame({"query": ["телефон 13"], "title": ["чехол 14"]})
+        self.assertEqual(query_title_overlap(frame).iloc[0], 0.0)
+
+    def test_ignores_redaction_markers_in_both_columns(self):
+        frame = pd.DataFrame({
+            "query": ["шкаф [СКРЫТО]", "шкаф [скрыто]"],
+            "title": ["шкаф", "диван [СКРЫТО]"],
+        })
+        self.assertEqual(query_title_overlap(frame).tolist(), [1.0, 0.0])
+
+    def test_empty_or_missing_text_produces_a_missing_value(self):
+        frame = pd.DataFrame({
+            "query": ["", "шкаф", "[скрыто]", None, "шкаф"],
+            "title": ["шкаф", " -- ", "шкаф", "шкаф", pd.NA],
+        })
+        self.assertTrue(query_title_overlap(frame).isna().all())

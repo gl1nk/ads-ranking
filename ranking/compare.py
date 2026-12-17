@@ -7,7 +7,7 @@ import pandas as pd
 from catboost import CatBoostRanker, CatBoostRegressor, Pool
 
 from ranking.data import load_labeled_days
-from ranking.features import pctr_rank, price_to_search_median
+from ranking.features import pctr_rank, price_to_search_median, query_title_overlap
 from ranking.metrics import ndcg_at_10_by_search
 
 
@@ -36,18 +36,28 @@ _CONTEXT_FEATURES = {
     "pctr_rank": pctr_rank,
     "price_to_search_median": price_to_search_median,
 }
+_TEXT_FEATURES = {"query_title_overlap": query_title_overlap}
+_TEXT_DTYPES = {"query": "string", "title": "string"}
 
 
 def compare_models(
-    path: Path, iterations: int, threads: int, context: str | None = None
+    path: Path, iterations: int, threads: int, context: str | None = None,
+    *, text: str | None = None,
 ) -> dict:
+    if context is not None and text is not None:
+        raise ValueError("choose one context or text feature")
     features = list(_FEATURE_DTYPES)
-    data = load_labeled_days(path, (*_TRAIN_DAYS, _VALIDATION_DAY), _FEATURE_DTYPES)
+    input_dtypes = _FEATURE_DTYPES | _TEXT_DTYPES if text is not None else _FEATURE_DTYPES
+    data = load_labeled_days(path, (*_TRAIN_DAYS, _VALIDATION_DAY), input_dtypes)
     for column in _CATEGORICAL_FEATURES:
         data[column] = data[column].replace("", "__missing__")
     if context is not None:
         data[context] = _CONTEXT_FEATURES[context](data)
         features.append(context)
+    if text is not None:
+        data[text] = _TEXT_FEATURES[text](data)
+        data.drop(columns=list(_TEXT_DTYPES), inplace=True)
+        features.append(text)
 
     train = data.loc[data["day"].isin(_TRAIN_DAYS)].sort_values(["search_id", "item_id"])
     validation = data.loc[data["day"].eq(_VALIDATION_DAY)]
@@ -84,7 +94,7 @@ def compare_models(
     }
     results = {"pctr": {"ndcg_at_10": baseline_score, "delta_vs_pctr": 0.0}}
     models = [(CatBoostRanker, _RANKING_LOSS)]
-    if context is None:
+    if context is None and text is None:
         models.insert(0, (CatBoostRegressor, "RMSE"))
     for model_class, loss in models:
         name = model_class.__name__
@@ -131,18 +141,21 @@ def main() -> None:
     parser.add_argument("--train", type=Path, default=Path("data/train.csv.gz"))
     parser.add_argument("--iterations", type=int, default=150)
     parser.add_argument("--threads", type=int, default=8)
-    parser.add_argument("--context", choices=_CONTEXT_FEATURES, help="add one feature to the ranker")
+    feature_group = parser.add_mutually_exclusive_group()
+    feature_group.add_argument("--context", choices=_CONTEXT_FEATURES, help="add one context feature")
+    feature_group.add_argument("--text", choices=_TEXT_FEATURES, help="add one text feature")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.iterations < 1 or args.threads < 1:
         parser.error("--iterations and --threads must be positive")
-    suffix = f"-{args.context}" if args.context else ""
+    feature = args.context or args.text
+    suffix = f"-{feature}" if feature else ""
     output = args.output or Path(f"artifacts/catboost-day3{suffix}.json")
     if output.exists():
         parser.error(f"{output} already exists. Pass a new --output path.")
 
     try:
-        report = compare_models(args.train, args.iterations, args.threads, args.context)
+        report = compare_models(args.train, args.iterations, args.threads, args.context, text=args.text)
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)
         with output.open("x", encoding="utf-8") as file:
