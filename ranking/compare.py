@@ -19,12 +19,14 @@ from ranking.metrics import ndcg_at_10_by_search
 _TRAIN_DAYS = (0, 1)
 _VALIDATION_DAY = 3
 _CATEGORICAL_FEATURES = ["category", "location_id"]
-_FEATURE_DTYPES = {
+_BASE_FEATURE_DTYPES = {
     "pctr": "float64",
     "price": "float64",
     "item_age_days": "float64",
     "category": "string",
     "location_id": "string",
+}
+_HISTORY_FEATURE_DTYPES = {
     "user_known": "float64",
     "user_history_present": "float64",
     "user_views_7d": "float64",
@@ -52,11 +54,15 @@ _TEXT_DTYPES = {"query": "string", "title": "string"}
 def compare_models(
     path: Path, iterations: int, threads: int, context: str | None = None,
     *, text: str | None = None, compare_objectives: bool = False,
+    without_history: bool = False,
 ) -> dict:
     if context is not None and text is not None:
         raise ValueError("choose one context or text feature")
-    features = list(_FEATURE_DTYPES)
-    input_dtypes = _FEATURE_DTYPES | _TEXT_DTYPES if text is not None else _FEATURE_DTYPES
+    feature_dtypes = _BASE_FEATURE_DTYPES
+    if not without_history:
+        feature_dtypes = feature_dtypes | _HISTORY_FEATURE_DTYPES
+    features = list(feature_dtypes)
+    input_dtypes = feature_dtypes | _TEXT_DTYPES if text is not None else feature_dtypes
     data = load_labeled_days(path, (*_TRAIN_DAYS, _VALIDATION_DAY), input_dtypes)
     for column in _CATEGORICAL_FEATURES:
         data[column] = data[column].replace("", "__missing__")
@@ -69,7 +75,7 @@ def compare_models(
             text_features.append(text)
         for feature in text_features:
             data[feature] = _TEXT_FEATURES[feature](data)
-        data.drop(columns=list(_TEXT_DTYPES), inplace=True)
+        data = data.drop(columns=list(_TEXT_DTYPES))
         features.extend(text_features)
 
     train = data.loc[data["day"].isin(_TRAIN_DAYS)].sort_values(["search_id", "item_id"])
@@ -168,12 +174,15 @@ def main() -> None:
     feature_group.add_argument("--context", choices=_CONTEXT_FEATURES, help="add one context feature")
     feature_group.add_argument("--text", choices=_TEXT_FEATURES, help="select a text experiment")
     parser.add_argument("--compare-objectives", action="store_true", help="compare YetiRank and LambdaMart")
+    parser.add_argument("--without-history", action="store_true", help="exclude all viewing history features")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.iterations < 1 or args.threads < 1:
         parser.error("--iterations and --threads must be positive")
     feature = args.context or args.text
     suffix = f"-{feature}" if feature else ""
+    if args.without_history:
+        suffix += "-without-history"
     if args.compare_objectives:
         suffix += "-objectives"
     output = args.output or Path(f"artifacts/catboost-day3{suffix}.json")
@@ -184,6 +193,7 @@ def main() -> None:
         report = compare_models(
             args.train, args.iterations, args.threads, args.context,
             text=args.text, compare_objectives=args.compare_objectives,
+            without_history=args.without_history,
         )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)

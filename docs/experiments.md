@@ -12,6 +12,7 @@
 | CatBoostRanker + слова запроса в заголовке | 0–1 | 3 | 15 исходных признаков и `query_title_overlap` | 0.28491230 | +0.00872464 к табличному ранкеру и +0.02285159 к `pctr`. |
 | CatBoostRanker + слова и триграммы | 0–1 | 3 | Предыдущие 16 признаков и `query_title_trigram_overlap` | 0.28751705 | +0.00260475 к совпадению слов и +0.02545634 к `pctr`. |
 | CatBoostRanker с LambdaMart | 0–1 | 3 | Те же 17 признаков, LambdaMart в режиме NDCG@10 | 0.28103007 | −0.00648698 к YetiRank на тех же признаках и +0.01896936 к `pctr`. |
+| YetiRank без истории просмотров | 0–1 | 3 | 5 базовых табличных и 2 текстовых признака | 0.27612151 | −0.01139554 к YetiRank с историей и +0.01406080 к `pctr`. |
 
 Baseline запущен командой `python run.py --day 3`. Из 18 301 выдачи в среднее вошло 5 938 с положительным `target`. Независимый расчёт стандартной библиотекой Python подтвердил результат. Для отправок на Stepik будем отдельно записывать версию коммита и фактически полученную метрику.
 
@@ -24,6 +25,8 @@ Baseline запущен командой `python run.py --day 3`. Из 18 301 в
 Запуск `python -m ranking.compare --text query_title_trigram_overlap` сохранил параметры, разбиение и набор выдач. В локальном отчёте `artifacts/catboost-day3-query_title_trigram_overlap.json` 17 признаков, включая оба текстовых. Оба оставляем для следующего сравнения.
 
 Запуск `python -m ranking.compare --text query_title_trigram_overlap --compare-objectives` точно воспроизвёл оценку YetiRank на 17 признаках и сравнил её с LambdaMart. Совпали обучающие данные, 5 938 выдач в оценке, параметры деревьев, линейные веса и логарифмический дисконт на позициях до 10. Рабочей целью оставляем YetiRank. Обе оценки сохранены в `artifacts/catboost-day3-query_title_trigram_overlap-objectives.json`.
+
+Для проверки истории переобучили два YetiRank с одинаковыми параметрами на днях 0–1. Контроль с 17 признаками точно повторил 0.28751705, а запуск с `--without-history` удалил десять полей истории и флагов и дал 0.27612151. Обе оценки рассчитаны на тех же 5 938 выдачах дня 3. Блок истории даёт +0.01139554, поэтому сохраняем его в рабочем наборе. Отчёты сохранены в `artifacts/catboost-day3-query_title_trigram_overlap-history-control.json` и `artifacts/catboost-day3-query_title_trigram_overlap-without-history.json`.
 
 ## Проверка данных
 

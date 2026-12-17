@@ -70,3 +70,12 @@ python -m ranking.compare --text query_title_trigram_overlap --compare-objective
 ```
 
 В `artifacts/catboost-day3-query_title_trigram_overlap-objectives.json` сохраняются оценки обеих моделей и разница между ними.
+
+Чтобы измерить вклад блока истории просмотров, переобучи YetiRank дважды с обоими текстовыми признаками.
+
+```bash
+python -m ranking.compare --text query_title_trigram_overlap --output artifacts/catboost-day3-query_title_trigram_overlap-history-control.json
+python -m ranking.compare --text query_title_trigram_overlap --without-history
+```
+
+Для второго запуска отчёт сохраняется в `artifacts/catboost-day3-query_title_trigram_overlap-without-history.json`. Сравни в обоих отчётах `results.CatBoostRanker.ndcg_at_10`. При повторном запуске укажи новые пути в `--output`.
