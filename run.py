@@ -3,36 +3,13 @@ from pathlib import Path
 
 import pandas as pd
 
+from ranking.data import load_labeled_days
 from ranking.metrics import ndcg_at_10_by_search
 
 
 def load_baseline_day(path: Path, day: int) -> pd.DataFrame:
-    selected = []
-    other_searches = set()
-    columns = ["search_id", "item_id", "day", "target", "pctr"]
-    dtypes = {
-        "search_id": "string",
-        "item_id": "string",
-        "day": "int64",
-        "target": "int64",
-        "pctr": "float64",
-    }
-
-    with pd.read_csv(
-        path, usecols=columns, dtype=dtypes, keep_default_na=False,
-        float_precision="round_trip", chunksize=200_000
-    ) as chunks:
-        for chunk in chunks:
-            in_day = chunk["day"].eq(day)
-            selected.append(chunk.loc[in_day, ["search_id", "item_id", "target", "pctr"]])
-            other_searches.update(chunk.loc[~in_day, "search_id"].unique())
-
-    validation = pd.concat(selected, ignore_index=True)
-    if validation.empty:
-        raise ValueError(f"day {day} has no candidates")
-    if other_searches.intersection(validation["search_id"].unique()):
-        raise ValueError(f"some searches on day {day} also occur on other days")
-    return validation.rename(columns={"pctr": "score"})
+    validation = load_labeled_days(path, (day,), {"pctr": "float64"})
+    return validation.drop(columns="day").rename(columns={"pctr": "score"})
 
 
 def main() -> None:

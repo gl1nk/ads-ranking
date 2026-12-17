@@ -1,0 +1,37 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from ranking.data import load_labeled_days
+
+
+class LoadLabeledDaysTest(unittest.TestCase):
+    def load(self, rows, days):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "train.csv"
+            path.write_text(
+                "search_id,item_id,day,target,pctr,price\n" + rows, encoding="utf-8"
+            )
+            return load_labeled_days(path, days, {"pctr": "float64", "price": "float64"})
+
+    def test_selects_complete_searches_and_preserves_string_ids(self):
+        data = self.load("02,10,3,1,0.2,\n01,1,0,0,0.3,1\n02,2,3,0,0.1,2\n", (3,))
+        self.assertEqual(data["search_id"].tolist(), ["02", "02"])
+        self.assertEqual(data["item_id"].tolist(), ["10", "2"])
+        self.assertTrue(data["price"].isna().iloc[0])
+
+    def test_adjacent_scores_remain_distinct(self):
+        data = self.load("a,1,3,1,0.1,1\na,2,3,0,0.10000000000000002,1\n", (3,))
+        self.assertEqual(data["pctr"].tolist(), [0.1, 0.10000000000000002])
+
+    def test_rejects_a_search_shared_by_selected_and_excluded_days(self):
+        with self.assertRaisesRegex(ValueError, "multiple days"):
+            self.load("a,1,0,1,0.2,1\na,2,3,0,0.1,2\n", (3,))
+
+    def test_rejects_a_search_shared_by_two_selected_days(self):
+        with self.assertRaisesRegex(ValueError, "multiple days"):
+            self.load("a,1,0,1,0.2,1\na,2,3,0,0.1,2\n", (0, 3))
+
+    def test_rejects_a_requested_day_with_no_rows(self):
+        with self.assertRaisesRegex(ValueError, "no candidates"):
+            self.load("a,1,0,1,0.2,1\n", (0, 3))
