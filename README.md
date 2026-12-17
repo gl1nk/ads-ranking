@@ -62,3 +62,11 @@ python -m ranking.compare --text query_title_trigram_overlap
 ```
 
 Он сохраняет отчёт в `artifacts/catboost-day3-query_title_trigram_overlap.json`.
+
+Для сравнения YetiRank и LambdaMart на наборе с обоими текстовыми признаками используй тот же запуск с флагом сравнения целей.
+
+```bash
+python -m ranking.compare --text query_title_trigram_overlap --compare-objectives
+```
+
+В `artifacts/catboost-day3-query_title_trigram_overlap-objectives.json` сохраняются оценки обеих моделей и разница между ними.

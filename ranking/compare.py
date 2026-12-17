@@ -36,7 +36,8 @@ _FEATURE_DTYPES = {
     "user_logcat_median_view_price_7d": "float64",
     "price_vs_user_logcat_median_7d": "float64",
 }
-_RANKING_LOSS = "YetiRank:mode=NDCG;top=10;dcg_type=Base;dcg_denominator=LogPosition"
+_YETIRANK_LOSS = "YetiRank:mode=NDCG;top=10;dcg_type=Base;dcg_denominator=LogPosition"
+_LAMBDAMART_LOSS = "LambdaMart:metric=NDCG;top=10;type=Base;denominator=LogPosition"
 _CONTEXT_FEATURES = {
     "pctr_rank": pctr_rank,
     "price_to_search_median": price_to_search_median,
@@ -50,7 +51,7 @@ _TEXT_DTYPES = {"query": "string", "title": "string"}
 
 def compare_models(
     path: Path, iterations: int, threads: int, context: str | None = None,
-    *, text: str | None = None,
+    *, text: str | None = None, compare_objectives: bool = False,
 ) -> dict:
     if context is not None and text is not None:
         raise ValueError("choose one context or text feature")
@@ -105,11 +106,16 @@ def compare_models(
         "allow_writing_files": False,
     }
     results = {"pctr": {"ndcg_at_10": baseline_score, "delta_vs_pctr": 0.0}}
-    models = [(CatBoostRanker, _RANKING_LOSS)]
-    if context is None and text is None:
-        models.insert(0, (CatBoostRegressor, "RMSE"))
-    for model_class, loss in models:
-        name = model_class.__name__
+    if compare_objectives:
+        models = [
+            ("YetiRank", CatBoostRanker, _YETIRANK_LOSS),
+            ("LambdaMart", CatBoostRanker, _LAMBDAMART_LOSS),
+        ]
+    else:
+        models = [("CatBoostRanker", CatBoostRanker, _YETIRANK_LOSS)]
+        if context is None and text is None:
+            models.insert(0, ("CatBoostRegressor", CatBoostRegressor, "RMSE"))
+    for name, model_class, loss in models:
         print(f"Training {name} with {loss}", flush=True)
         model = model_class(loss_function=loss, verbose=25, **params)
         model.fit(train_pool)
@@ -124,6 +130,11 @@ def compare_models(
             "delta_vs_pctr": score - baseline_score,
         }
         print(f"{name} NDCG@10 = {score:.8f} ({score - baseline_score:+.8f} vs pctr)", flush=True)
+
+    if compare_objectives:
+        delta = results["LambdaMart"]["ndcg_at_10"] - results["YetiRank"]["ndcg_at_10"]
+        results["LambdaMart"]["delta_vs_yetirank"] = delta
+        print(f"LambdaMart vs YetiRank: {delta:+.8f}", flush=True)
 
     return {
         "metric": "Stepik NDCG@10",
@@ -156,18 +167,24 @@ def main() -> None:
     feature_group = parser.add_mutually_exclusive_group()
     feature_group.add_argument("--context", choices=_CONTEXT_FEATURES, help="add one context feature")
     feature_group.add_argument("--text", choices=_TEXT_FEATURES, help="select a text experiment")
+    parser.add_argument("--compare-objectives", action="store_true", help="compare YetiRank and LambdaMart")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.iterations < 1 or args.threads < 1:
         parser.error("--iterations and --threads must be positive")
     feature = args.context or args.text
     suffix = f"-{feature}" if feature else ""
+    if args.compare_objectives:
+        suffix += "-objectives"
     output = args.output or Path(f"artifacts/catboost-day3{suffix}.json")
     if output.exists():
         parser.error(f"{output} already exists. Pass a new --output path.")
 
     try:
-        report = compare_models(args.train, args.iterations, args.threads, args.context, text=args.text)
+        report = compare_models(
+            args.train, args.iterations, args.threads, args.context,
+            text=args.text, compare_objectives=args.compare_objectives,
+        )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)
         with output.open("x", encoding="utf-8") as file:

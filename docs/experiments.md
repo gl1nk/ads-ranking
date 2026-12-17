@@ -11,6 +11,7 @@
 | CatBoostRanker + относительная цена | 0–1 | 3 | 15 исходных признаков и `price_to_search_median` | 0.27327557 | −0.00291208 к табличному ранкеру. |
 | CatBoostRanker + слова запроса в заголовке | 0–1 | 3 | 15 исходных признаков и `query_title_overlap` | 0.28491230 | +0.00872464 к табличному ранкеру и +0.02285159 к `pctr`. |
 | CatBoostRanker + слова и триграммы | 0–1 | 3 | Предыдущие 16 признаков и `query_title_trigram_overlap` | 0.28751705 | +0.00260475 к совпадению слов и +0.02545634 к `pctr`. |
+| CatBoostRanker с LambdaMart | 0–1 | 3 | Те же 17 признаков, LambdaMart в режиме NDCG@10 | 0.28103007 | −0.00648698 к YetiRank на тех же признаках и +0.01896936 к `pctr`. |
 
 Baseline запущен командой `python run.py --day 3`. Из 18 301 выдачи в среднее вошло 5 938 с положительным `target`. Независимый расчёт стандартной библиотекой Python подтвердил результат. Для отправок на Stepik будем отдельно записывать версию коммита и фактически полученную метрику.
 
@@ -21,6 +22,8 @@ Baseline запущен командой `python run.py --day 3`. Из 18 301 в
 Запуск `python -m ranking.compare --text query_title_overlap` добавил к табличному ранкеру один текстовый признак при тех же настройках и разбиении. Локальный отчёт `artifacts/catboost-day3-query_title_overlap.json` подтверждает 16 признаков и 5 938 выдач в оценке.
 
 Запуск `python -m ranking.compare --text query_title_trigram_overlap` сохранил параметры, разбиение и набор выдач. В локальном отчёте `artifacts/catboost-day3-query_title_trigram_overlap.json` 17 признаков, включая оба текстовых. Оба оставляем для следующего сравнения.
+
+Запуск `python -m ranking.compare --text query_title_trigram_overlap --compare-objectives` точно воспроизвёл оценку YetiRank на 17 признаках и сравнил её с LambdaMart. Совпали обучающие данные, 5 938 выдач в оценке, параметры деревьев, линейные веса и логарифмический дисконт на позициях до 10. Рабочей целью оставляем YetiRank. Обе оценки сохранены в `artifacts/catboost-day3-query_title_trigram_overlap-objectives.json`.
 
 ## Проверка данных
 
