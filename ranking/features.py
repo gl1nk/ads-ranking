@@ -1,3 +1,4 @@
+from collections.abc import Callable
 import re
 
 import pandas as pd
@@ -25,14 +26,33 @@ def _words(text: object) -> set[str]:
     return set(_WORD.findall(text.casefold().replace("[скрыто]", " ")))
 
 
-def query_title_overlap(candidates: pd.DataFrame) -> pd.Series:
-    """Return the share of unique query words also present in the title."""
+def _word_trigrams(text: object) -> set[str]:
+    trigrams = set()
+    for word in _words(text):
+        padded = f" {word} "
+        trigrams.update(padded[start:start + 3] for start in range(len(padded) - 2))
+    return trigrams
+
+
+def _query_coverage(
+    candidates: pd.DataFrame, extract: Callable[[object], set[str]]
+) -> pd.Series:
     overlaps = []
     for query, title in zip(candidates["query"], candidates["title"], strict=True):
-        query_words = _words(query)
-        title_words = _words(title)
-        if query_words and title_words:
-            overlaps.append(len(query_words & title_words) / len(query_words))
+        query_units = extract(query)
+        title_units = extract(title)
+        if query_units and title_units:
+            overlaps.append(len(query_units & title_units) / len(query_units))
         else:
             overlaps.append(float("nan"))
     return pd.Series(overlaps, index=candidates.index, dtype="float64")
+
+
+def query_title_overlap(candidates: pd.DataFrame) -> pd.Series:
+    """Return the share of unique query words also present in the title."""
+    return _query_coverage(candidates, _words)
+
+
+def query_title_trigram_overlap(candidates: pd.DataFrame) -> pd.Series:
+    """Return the share of unique query trigrams also present in the title."""
+    return _query_coverage(candidates, _word_trigrams)

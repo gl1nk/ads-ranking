@@ -7,7 +7,12 @@ import pandas as pd
 from catboost import CatBoostRanker, CatBoostRegressor, Pool
 
 from ranking.data import load_labeled_days
-from ranking.features import pctr_rank, price_to_search_median, query_title_overlap
+from ranking.features import (
+    pctr_rank,
+    price_to_search_median,
+    query_title_overlap,
+    query_title_trigram_overlap,
+)
 from ranking.metrics import ndcg_at_10_by_search
 
 
@@ -36,7 +41,10 @@ _CONTEXT_FEATURES = {
     "pctr_rank": pctr_rank,
     "price_to_search_median": price_to_search_median,
 }
-_TEXT_FEATURES = {"query_title_overlap": query_title_overlap}
+_TEXT_FEATURES = {
+    "query_title_overlap": query_title_overlap,
+    "query_title_trigram_overlap": query_title_trigram_overlap,
+}
 _TEXT_DTYPES = {"query": "string", "title": "string"}
 
 
@@ -55,9 +63,13 @@ def compare_models(
         data[context] = _CONTEXT_FEATURES[context](data)
         features.append(context)
     if text is not None:
-        data[text] = _TEXT_FEATURES[text](data)
+        text_features = ["query_title_overlap"]
+        if text != "query_title_overlap":
+            text_features.append(text)
+        for feature in text_features:
+            data[feature] = _TEXT_FEATURES[feature](data)
         data.drop(columns=list(_TEXT_DTYPES), inplace=True)
-        features.append(text)
+        features.extend(text_features)
 
     train = data.loc[data["day"].isin(_TRAIN_DAYS)].sort_values(["search_id", "item_id"])
     validation = data.loc[data["day"].eq(_VALIDATION_DAY)]
@@ -143,7 +155,7 @@ def main() -> None:
     parser.add_argument("--threads", type=int, default=8)
     feature_group = parser.add_mutually_exclusive_group()
     feature_group.add_argument("--context", choices=_CONTEXT_FEATURES, help="add one context feature")
-    feature_group.add_argument("--text", choices=_TEXT_FEATURES, help="add one text feature")
+    feature_group.add_argument("--text", choices=_TEXT_FEATURES, help="select a text experiment")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.iterations < 1 or args.threads < 1:

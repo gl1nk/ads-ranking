@@ -54,3 +54,11 @@ python -m ranking.compare --text query_title_overlap
 ```
 
 Он сохраняет отчёт в `artifacts/catboost-day3-query_title_overlap.json`.
+
+Для проверки добавочной пользы триграмм сохрани совпадение слов в наборе признаков и запусти следующий вариант.
+
+```bash
+python -m ranking.compare --text query_title_trigram_overlap
+```
+
+Он сохраняет отчёт в `artifacts/catboost-day3-query_title_trigram_overlap.json`.

@@ -2,7 +2,12 @@ import unittest
 
 import pandas as pd
 
-from ranking.features import pctr_rank, price_to_search_median, query_title_overlap
+from ranking.features import (
+    pctr_rank,
+    price_to_search_median,
+    query_title_overlap,
+    query_title_trigram_overlap,
+)
 
 
 class SearchContextTest(unittest.TestCase):
@@ -60,3 +65,33 @@ class QueryTitleOverlapTest(unittest.TestCase):
             "title": ["шкаф", " -- ", "шкаф", "шкаф", pd.NA],
         })
         self.assertTrue(query_title_overlap(frame).isna().all())
+
+
+class QueryTitleTrigramOverlapTest(unittest.TestCase):
+    def test_partial_match_when_word_ending_changes(self):
+        frame = pd.DataFrame({"query": ["ТЕЛЕФОН"], "title": ["Телефоны!"]}, index=[7])
+        result = query_title_trigram_overlap(frame)
+        self.assertTrue(result.index.equals(frame.index))
+        self.assertAlmostEqual(result.iloc[0], 6 / 7)
+        self.assertEqual(query_title_overlap(frame).iloc[0], 0.0)
+
+    def test_word_boundaries_preserve_short_words_and_model_numbers(self):
+        frame = pd.DataFrame({
+            "query": ["13", "13", "X"],
+            "title": ["iPhone 13", "iPhone 130", "x"],
+        })
+        self.assertEqual(query_title_trigram_overlap(frame).tolist(), [1.0, 0.5, 1.0])
+
+    def test_trigrams_do_not_span_words_or_include_redaction_markers(self):
+        frame = pd.DataFrame({
+            "query": ["abc", "шкаф [скрыто]"],
+            "title": ["xa bcy", "диван [СКРЫТО]"],
+        })
+        self.assertEqual(query_title_trigram_overlap(frame).tolist(), [0.0, 0.0])
+
+    def test_empty_or_missing_text_produces_a_missing_value(self):
+        frame = pd.DataFrame({
+            "query": ["[скрыто]", "13", pd.NA],
+            "title": ["шкаф", " -- ", "телефон"],
+        })
+        self.assertTrue(query_title_trigram_overlap(frame).isna().all())
