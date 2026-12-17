@@ -79,3 +79,12 @@ python -m ranking.compare --text query_title_trigram_overlap --without-history
 ```
 
 Для второго запуска отчёт сохраняется в `artifacts/catboost-day3-query_title_trigram_overlap-without-history.json`. Сравни в обоих отчётах `results.CatBoostRanker.ndcg_at_10`. При повторном запуске укажи новые пути в `--output`.
+
+Для сравнения YetiRank и LightGBM на выбранных 17 признаках установи LightGBM и запусти сравнение библиотек.
+
+```bash
+python -m pip install lightgbm==4.7.0
+python -m ranking.compare --text query_title_trigram_overlap --compare-libraries
+```
+
+Файл `artifacts/catboost-day3-query_title_trigram_overlap-lightgbm.json` содержит результаты обеих моделей, разницу между ними и параметры обучения.

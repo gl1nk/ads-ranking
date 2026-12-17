@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 import catboost
+import numpy as np
 import pandas as pd
 from catboost import CatBoostRanker, CatBoostRegressor, Pool
 
@@ -51,13 +52,30 @@ _TEXT_FEATURES = {
 _TEXT_DTYPES = {"query": "string", "title": "string"}
 
 
+def _evaluate_predictions(
+    name: str, candidates: pd.DataFrame, scores: np.ndarray, baseline: pd.Series
+) -> dict[str, float]:
+    per_search = ndcg_at_10_by_search(candidates.assign(score=scores))
+    if not per_search.index.equals(baseline.index):
+        raise ValueError(f"{name} and pctr evaluated different searches")
+    score = float(per_search.mean())
+    delta = score - float(baseline.mean())
+    print(f"{name} NDCG@10 = {score:.8f} ({delta:+.8f} vs pctr)", flush=True)
+    return {"ndcg_at_10": score, "delta_vs_pctr": delta}
+
+
 def compare_models(
     path: Path, iterations: int, threads: int, context: str | None = None,
     *, text: str | None = None, compare_objectives: bool = False,
-    without_history: bool = False,
+    without_history: bool = False, compare_libraries: bool = False,
 ) -> dict:
     if context is not None and text is not None:
         raise ValueError("choose one context or text feature")
+    if compare_objectives and compare_libraries:
+        raise ValueError("choose an objective comparison or a library comparison")
+    if compare_libraries:
+        from ranking.lightgbm_model import predict_lightgbm
+
     feature_dtypes = _BASE_FEATURE_DTYPES
     if not without_history:
         feature_dtypes = feature_dtypes | _HISTORY_FEATURE_DTYPES
@@ -117,6 +135,8 @@ def compare_models(
             ("YetiRank", CatBoostRanker, _YETIRANK_LOSS),
             ("LambdaMart", CatBoostRanker, _LAMBDAMART_LOSS),
         ]
+    elif compare_libraries:
+        models = [("YetiRank", CatBoostRanker, _YETIRANK_LOSS)]
     else:
         models = [("CatBoostRanker", CatBoostRanker, _YETIRANK_LOSS)]
         if context is None and text is None:
@@ -126,21 +146,50 @@ def compare_models(
         model = model_class(loss_function=loss, verbose=25, **params)
         model.fit(train_pool)
         scores = model.predict(validation_pool, thread_count=threads)
-        per_search = ndcg_at_10_by_search(candidates.assign(score=scores))
-        if not per_search.index.equals(baseline.index):
-            raise ValueError(f"{name} and pctr evaluated different searches")
-        score = float(per_search.mean())
         results[name] = {
             "loss_function": loss,
-            "ndcg_at_10": score,
-            "delta_vs_pctr": score - baseline_score,
+            **_evaluate_predictions(name, candidates, scores, baseline),
         }
-        print(f"{name} NDCG@10 = {score:.8f} ({score - baseline_score:+.8f} vs pctr)", flush=True)
 
     if compare_objectives:
         delta = results["LambdaMart"]["ndcg_at_10"] - results["YetiRank"]["ndcg_at_10"]
         results["LambdaMart"]["delta_vs_yetirank"] = delta
         print(f"LambdaMart vs YetiRank: {delta:+.8f}", flush=True)
+
+    library_metadata = {}
+    if compare_libraries:
+        lightgbm_params = {
+            "objective": "lambdarank",
+            "metric": "ndcg",
+            "eval_at": [10],
+            "label_gain": [0, 1, 2, 3],
+            "lambdarank_truncation_level": 10,
+            "max_depth": params["depth"],
+            "num_leaves": 2 ** params["depth"],
+            "learning_rate": params["learning_rate"],
+            "seed": params["random_seed"],
+            "num_threads": threads,
+            "device_type": "cpu",
+            "deterministic": True,
+            "force_col_wise": True,
+            "verbosity": -1,
+        }
+        print("Training LightGBM with lambdarank", flush=True)
+        scores, version = predict_lightgbm(
+            train, validation, features, _CATEGORICAL_FEATURES, lightgbm_params, iterations
+        )
+        lightgbm_result = _evaluate_predictions("LightGBM", candidates, scores, baseline)
+        delta = lightgbm_result["ndcg_at_10"] - results["YetiRank"]["ndcg_at_10"]
+        results["LightGBM"] = {
+            "loss_function": lightgbm_params["objective"],
+            **lightgbm_result,
+            "delta_vs_yetirank": delta,
+        }
+        library_metadata = {
+            "lightgbm_version": version,
+            "lightgbm_parameters": {"num_boost_round": iterations, **lightgbm_params},
+        }
+        print(f"LightGBM vs YetiRank: {delta:+.8f}", flush=True)
 
     return {
         "metric": "Stepik NDCG@10",
@@ -161,19 +210,26 @@ def compare_models(
         "features": features,
         "categorical_features": _CATEGORICAL_FEATURES,
         "common_parameters": params,
+        **library_metadata,
         "results": results,
     }
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Compare CatBoost models on day 3.")
+    parser = argparse.ArgumentParser(description="Compare ranking models on day 3.")
     parser.add_argument("--train", type=Path, default=Path("data/train.csv.gz"))
     parser.add_argument("--iterations", type=int, default=150)
     parser.add_argument("--threads", type=int, default=8)
     feature_group = parser.add_mutually_exclusive_group()
     feature_group.add_argument("--context", choices=_CONTEXT_FEATURES, help="add one context feature")
     feature_group.add_argument("--text", choices=_TEXT_FEATURES, help="select a text experiment")
-    parser.add_argument("--compare-objectives", action="store_true", help="compare YetiRank and LambdaMart")
+    comparison_group = parser.add_mutually_exclusive_group()
+    comparison_group.add_argument(
+        "--compare-objectives", action="store_true", help="compare YetiRank and LambdaMart"
+    )
+    comparison_group.add_argument(
+        "--compare-libraries", action="store_true", help="compare CatBoost YetiRank and LightGBM"
+    )
     parser.add_argument("--without-history", action="store_true", help="exclude all viewing history features")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
@@ -185,6 +241,8 @@ def main() -> None:
         suffix += "-without-history"
     if args.compare_objectives:
         suffix += "-objectives"
+    if args.compare_libraries:
+        suffix += "-lightgbm"
     output = args.output or Path(f"artifacts/catboost-day3{suffix}.json")
     if output.exists():
         parser.error(f"{output} already exists. Pass a new --output path.")
@@ -193,13 +251,13 @@ def main() -> None:
         report = compare_models(
             args.train, args.iterations, args.threads, args.context,
             text=args.text, compare_objectives=args.compare_objectives,
-            without_history=args.without_history,
+            without_history=args.without_history, compare_libraries=args.compare_libraries,
         )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)
         with output.open("x", encoding="utf-8") as file:
             file.write(content + "\n")
-    except (OSError, ValueError, catboost.CatBoostError) as error:
+    except (ImportError, OSError, ValueError, catboost.CatBoostError) as error:
         parser.error(str(error))
     print(f"Saved metrics to {output}")
 

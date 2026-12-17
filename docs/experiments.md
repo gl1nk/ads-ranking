@@ -13,6 +13,7 @@
 | CatBoostRanker + слова и триграммы | 0–1 | 3 | Предыдущие 16 признаков и `query_title_trigram_overlap` | 0.28751705 | +0.00260475 к совпадению слов и +0.02545634 к `pctr`. |
 | CatBoostRanker с LambdaMart | 0–1 | 3 | Те же 17 признаков, LambdaMart в режиме NDCG@10 | 0.28103007 | −0.00648698 к YetiRank на тех же признаках и +0.01896936 к `pctr`. |
 | YetiRank без истории просмотров | 0–1 | 3 | 5 базовых табличных и 2 текстовых признака | 0.27612151 | −0.01139554 к YetiRank с историей и +0.01406080 к `pctr`. |
+| LightGBM с LambdaRank | 0–1 | 3 | Те же 17 признаков, линейные веса, отсечение 10 | 0.25890567 | −0.02861138 к YetiRank и −0.00315504 к `pctr`. |
 
 Baseline запущен командой `python run.py --day 3`. Из 18 301 выдачи в среднее вошло 5 938 с положительным `target`. Независимый расчёт стандартной библиотекой Python подтвердил результат. Для отправок на Stepik будем отдельно записывать версию коммита и фактически полученную метрику.
 
@@ -27,6 +28,8 @@ Baseline запущен командой `python run.py --day 3`. Из 18 301 в
 Запуск `python -m ranking.compare --text query_title_trigram_overlap --compare-objectives` точно воспроизвёл оценку YetiRank на 17 признаках и сравнил её с LambdaMart. Совпали обучающие данные, 5 938 выдач в оценке, параметры деревьев, линейные веса и логарифмический дисконт на позициях до 10. Рабочей целью оставляем YetiRank. Обе оценки сохранены в `artifacts/catboost-day3-query_title_trigram_overlap-objectives.json`.
 
 Для проверки истории переобучили два YetiRank с одинаковыми параметрами на днях 0–1. Контроль с 17 признаками точно повторил 0.28751705, а запуск с `--without-history` удалил десять полей истории и флагов и дал 0.27612151. Обе оценки рассчитаны на тех же 5 938 выдачах дня 3. Блок истории даёт +0.01139554, поэтому сохраняем его в рабочем наборе. Отчёты сохранены в `artifacts/catboost-day3-query_title_trigram_overlap-history-control.json` и `artifacts/catboost-day3-query_title_trigram_overlap-without-history.json`.
+
+Запуск `python -m ranking.compare --text query_title_trigram_overlap --compare-libraries` сравнил CatBoost 1.2.10 и LightGBM 4.7.0 на одних 17 признаках и 5 938 выдачах дня 3. Зафиксировали бюджет в 150 деревьев, глубину 6, скорость обучения 0.1, seed 42 и 8 потоков CPU. LightGBM использовал LambdaRank с линейным `label_gain=[0, 1, 2, 3]` и отсечением 10. Повторный запуск LightGBM с независимым расчётом размеров групп подтвердил 150 обученных деревьев и ту же оценку. YetiRank точно воспроизвёл 0.28751705 и остаётся рабочей моделью. Отчёт сохранён в `artifacts/catboost-day3-query_title_trigram_overlap-lightgbm.json`.
 
 ## Проверка данных
 
