@@ -20,7 +20,7 @@
 
 ## Локальная оценка
 
-Установи `numpy` и `pandas`. Команды запускаются из корня репозитория.
+Установи `numpy`, `pandas`, а для полного набора тестов также `snowballstemmer==3.0.1` и `rapidfuzz==3.14.3`. Команды запускаются из корня репозитория.
 
 ```bash
 python run.py --day 3
@@ -101,6 +101,13 @@ python -m ranking.compare --text query_title_trigram_overlap --iterations 400 --
 
 ```bash
 python -m ranking.compare --extended-text --output artifacts/yetirank-lexical-day3.json
+```
+
+Для эксперимента с нормализацией русских слов, TF-IDF и нечётким совпадением установи дополнительные зависимости и запусти ранкер на 37 признаках.
+
+```bash
+python -m pip install snowballstemmer==3.0.1 rapidfuzz==3.14.3
+python -m ranking.compare --morphology --output artifacts/yetirank-morphology-day3.json
 ```
 
 Для воспроизведения эксперимента с обучением на выдачах с действиями используй следующий флаг.

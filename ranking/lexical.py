@@ -1,4 +1,5 @@
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 import math
 import re
@@ -32,13 +33,15 @@ class TitleStatistics:
     average_length: float
 
 
-def fit_title_statistics(titles: pd.Series) -> TitleStatistics:
+def fit_title_statistics(
+    titles: pd.Series, *, tokenize: Callable[[object], list[str]] = tokenize_words,
+) -> TitleStatistics:
     """Fit document frequencies using only the supplied training titles."""
     document_frequencies = Counter()
     document_count = 0
     total_length = 0
     for title, frequency in titles.value_counts(sort=False, dropna=False).items():
-        words = tokenize_words(title)
+        words = tokenize(title)
         if not words:
             continue
         count = int(frequency)
