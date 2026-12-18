@@ -97,6 +97,12 @@ python -m ranking.compare --text query_title_trigram_overlap --compare-libraries
 python -m ranking.compare --text query_title_trigram_overlap --iterations 400 --checkpoints 150 250 300 400 --output artifacts/yetirank-learning-curve-day3.json
 ```
 
+Расширенный набор из 26 признаков включает BM25, взвешенное совпадение слов, совпадение чисел и дополнительные характеристики текста.
+
+```bash
+python -m ranking.compare --extended-text --output artifacts/yetirank-lexical-day3.json
+```
+
 ## Финальная локальная проверка
 
 ```bash

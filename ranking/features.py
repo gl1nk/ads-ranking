@@ -50,18 +50,26 @@ def price_to_search_median(candidates: pd.DataFrame) -> pd.Series:
     return candidates["price"] / median.where(median > 0)
 
 
-def _words(text: object) -> set[str]:
+def tokenize_words(text: object) -> list[str]:
     if not isinstance(text, str):
-        return set()
-    return set(_WORD.findall(text.casefold().replace("[скрыто]", " ")))
+        return []
+    return _WORD.findall(text.casefold().replace("[скрыто]", " "))
 
 
-def _word_trigrams(text: object) -> set[str]:
+def _words(text: object) -> set[str]:
+    return set(tokenize_words(text))
+
+
+def word_trigrams(words: set[str]) -> set[str]:
     trigrams = set()
-    for word in _words(text):
+    for word in words:
         padded = f" {word} "
         trigrams.update(padded[start:start + 3] for start in range(len(padded) - 2))
     return trigrams
+
+
+def _word_trigrams(text: object) -> set[str]:
+    return word_trigrams(_words(text))
 
 
 def _query_coverage(

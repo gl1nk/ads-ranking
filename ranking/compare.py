@@ -24,6 +24,7 @@ from ranking.features import (
     prepare_features,
     tabular_feature_dtypes,
 )
+from ranking.lexical import LEXICAL_FEATURES, fit_title_statistics, lexical_features
 from ranking.metrics import ndcg_at_10_by_search
 
 
@@ -47,6 +48,7 @@ def compare_models(
     *, text: str | None = None, compare_objectives: bool = False,
     without_history: bool = False, compare_libraries: bool = False, final_check: bool = False,
     checkpoints: tuple[int, ...] = (),
+    extended_text: bool = False,
 ) -> dict:
     if checkpoints != tuple(sorted(set(checkpoints))) or any(
         checkpoint < 1 or checkpoint > iterations for checkpoint in checkpoints
@@ -55,11 +57,15 @@ def compare_models(
     if final_check:
         if (
             context is not None or text is not None or without_history
-            or compare_objectives or compare_libraries or checkpoints
+            or compare_objectives or compare_libraries or checkpoints or extended_text
         ):
             raise ValueError("--final-check uses the selected 17-feature YetiRank configuration")
         if iterations != DEFAULT_ITERATIONS:
             raise ValueError(f"--final-check uses {DEFAULT_ITERATIONS} iterations")
+        text = SELECTED_TEXT_FEATURE
+    if extended_text:
+        if text is not None and text != SELECTED_TEXT_FEATURE:
+            raise ValueError("--extended-text includes both selected text features")
         text = SELECTED_TEXT_FEATURE
     if context is not None and text is not None:
         raise ValueError("choose one context or text feature")
@@ -72,7 +78,15 @@ def compare_models(
     input_dtypes = feature_dtypes | TEXT_DTYPES if text is not None else feature_dtypes
     train_days, validation_day = FINAL_SPLIT if final_check else DEVELOPMENT_SPLIT
     data = load_labeled_days(path, (*train_days, validation_day), input_dtypes)
+    if extended_text:
+        print("Preparing extended text features", flush=True)
+        statistics = fit_title_statistics(data.loc[data["day"].isin(train_days), "title"])
+        additional = lexical_features(data, statistics)
+        data = pd.concat([data, additional], axis=1)
+        del additional, statistics
     data, features = prepare_features(data, list(feature_dtypes), context=context, text=text)
+    if extended_text:
+        features.extend(LEXICAL_FEATURES)
     train, validation = split_labeled_days(data, train_days, validation_day)
 
     candidates = validation[["search_id", "item_id", "target"]]
@@ -206,6 +220,7 @@ def main() -> None:
     feature_group = parser.add_mutually_exclusive_group()
     feature_group.add_argument("--context", choices=CONTEXT_FEATURES, help="add one context feature")
     feature_group.add_argument("--text", choices=TEXT_FEATURES, help="select a text experiment")
+    feature_group.add_argument("--extended-text", action="store_true", help="add BM25 and lexical matching features")
     comparison_group = parser.add_mutually_exclusive_group()
     comparison_group.add_argument(
         "--compare-objectives", action="store_true", help="compare YetiRank and LambdaMart"
@@ -225,6 +240,8 @@ def main() -> None:
     suffix = f"-{feature}" if feature else ""
     if args.without_history:
         suffix += "-without-history"
+    if args.extended_text:
+        suffix += "-extended-text"
     if args.compare_objectives:
         suffix += "-objectives"
     if args.compare_libraries:
@@ -246,6 +263,7 @@ def main() -> None:
             without_history=args.without_history, compare_libraries=args.compare_libraries,
             final_check=args.final_check,
             checkpoints=tuple(args.checkpoints),
+            extended_text=args.extended_text,
         )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)
