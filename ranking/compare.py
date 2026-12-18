@@ -49,6 +49,7 @@ def compare_models(
     without_history: bool = False, compare_libraries: bool = False, final_check: bool = False,
     checkpoints: tuple[int, ...] = (),
     extended_text: bool = False,
+    active_searches_only: bool = False,
 ) -> dict:
     if checkpoints != tuple(sorted(set(checkpoints))) or any(
         checkpoint < 1 or checkpoint > iterations for checkpoint in checkpoints
@@ -57,7 +58,7 @@ def compare_models(
     if final_check:
         if (
             context is not None or text is not None or without_history
-            or compare_objectives or compare_libraries or checkpoints or extended_text
+            or compare_objectives or compare_libraries or checkpoints or extended_text or active_searches_only
         ):
             raise ValueError("--final-check uses the selected 17-feature YetiRank configuration")
         if iterations != DEFAULT_ITERATIONS:
@@ -78,9 +79,17 @@ def compare_models(
     input_dtypes = feature_dtypes | TEXT_DTYPES if text is not None else feature_dtypes
     train_days, validation_day = FINAL_SPLIT if final_check else DEVELOPMENT_SPLIT
     data = load_labeled_days(path, (*train_days, validation_day), input_dtypes)
+    in_training_days = data["day"].isin(train_days)
+    if extended_text:
+        statistics = fit_title_statistics(data.loc[in_training_days, "title"])
+    if active_searches_only:
+        positive_searches = data.loc[in_training_days & data["target"].gt(0), "search_id"].unique()
+        if not len(positive_searches):
+            raise ValueError("no training searches have a positive target")
+        data = data.loc[~in_training_days | data["search_id"].isin(positive_searches)].copy()
+        print(f"Training on {len(positive_searches)} searches with positive targets", flush=True)
     if extended_text:
         print("Preparing extended text features", flush=True)
-        statistics = fit_title_statistics(data.loc[data["day"].isin(train_days), "title"])
         additional = lexical_features(data, statistics)
         data = pd.concat([data, additional], axis=1)
         del additional, statistics
@@ -193,6 +202,7 @@ def compare_models(
             "days": train_days,
             "candidates": len(train),
             "searches": train["search_id"].nunique(),
+            **({"active_searches_only": True} if active_searches_only else {}),
         },
         "validation": {
             "day": validation_day,
@@ -232,6 +242,7 @@ def main() -> None:
         "--final-check", action="store_true", help="evaluate the selected YetiRank on day 4"
     )
     parser.add_argument("--without-history", action="store_true", help="exclude all viewing history features")
+    parser.add_argument("--active-searches-only", action="store_true", help="train only on searches with at least one action")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.iterations < 1 or args.threads < 1:
@@ -242,6 +253,8 @@ def main() -> None:
         suffix += "-without-history"
     if args.extended_text:
         suffix += "-extended-text"
+    if args.active_searches_only:
+        suffix += "-active-searches"
     if args.compare_objectives:
         suffix += "-objectives"
     if args.compare_libraries:
@@ -264,6 +277,7 @@ def main() -> None:
             final_check=args.final_check,
             checkpoints=tuple(args.checkpoints),
             extended_text=args.extended_text,
+            active_searches_only=args.active_searches_only,
         )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)

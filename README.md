@@ -103,6 +103,12 @@ python -m ranking.compare --text query_title_trigram_overlap --iterations 400 --
 python -m ranking.compare --extended-text --output artifacts/yetirank-lexical-day3.json
 ```
 
+Для воспроизведения эксперимента с обучением на выдачах с действиями используй следующий флаг.
+
+```bash
+python -m ranking.compare --extended-text --active-searches-only --output artifacts/yetirank-lexical-active-day3.json
+```
+
 ## Финальная локальная проверка
 
 ```bash
