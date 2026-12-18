@@ -4,7 +4,7 @@
 
 Локальный NDCG@10 сортировки по `pctr` на дне 3 равен 0.26206070.
 
-Итоговый прогноз принят Stepik с NDCG@10 **0.29020726** по 10 466 выдачам. Конфигурация — CatBoost с YetiRank на 17 признаках.
+Первая отправка принята Stepik с NDCG@10 **0.29020726** по 10 466 выдачам. Конфигурация — CatBoost с YetiRank на 17 признаках.
 
 ## Документация
 
@@ -90,6 +90,12 @@ python -m ranking.compare --text query_title_trigram_overlap --compare-libraries
 ```
 
 Файл `artifacts/catboost-day3-query_title_trigram_overlap-lightgbm.json` содержит результаты обеих моделей, разницу между ними и параметры обучения.
+
+Для изучения числа деревьев можно измерять NDCG@10 на промежуточных срезах одного обучения.
+
+```bash
+python -m ranking.compare --text query_title_trigram_overlap --iterations 400 --checkpoints 150 250 300 400 --output artifacts/yetirank-learning-curve-day3.json
+```
 
 ## Финальная локальная проверка
 

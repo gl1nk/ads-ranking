@@ -46,11 +46,16 @@ def compare_models(
     path: Path, iterations: int, threads: int, context: str | None = None,
     *, text: str | None = None, compare_objectives: bool = False,
     without_history: bool = False, compare_libraries: bool = False, final_check: bool = False,
+    checkpoints: tuple[int, ...] = (),
 ) -> dict:
+    if checkpoints != tuple(sorted(set(checkpoints))) or any(
+        checkpoint < 1 or checkpoint > iterations for checkpoint in checkpoints
+    ):
+        raise ValueError("checkpoints must be distinct increasing iteration numbers within the training budget")
     if final_check:
         if (
             context is not None or text is not None or without_history
-            or compare_objectives or compare_libraries
+            or compare_objectives or compare_libraries or checkpoints
         ):
             raise ValueError("--final-check uses the selected 17-feature YetiRank configuration")
         if iterations != DEFAULT_ITERATIONS:
@@ -100,6 +105,7 @@ def compare_models(
         models = [("CatBoostRanker", CatBoostRanker, YETIRANK_LOSS)]
         if context is None and text is None:
             models.insert(0, ("CatBoostRegressor", CatBoostRegressor, "RMSE"))
+    learning_curve = {}
     for name, model_class, loss in models:
         print(f"Training {name} with {loss}", flush=True)
         model = model_class(loss_function=loss, verbose=25, **params)
@@ -109,6 +115,20 @@ def compare_models(
             "loss_function": loss,
             **_evaluate_predictions(name, candidates, scores, baseline),
         }
+        if checkpoints:
+            curve = {}
+            for checkpoint in checkpoints:
+                if checkpoint == iterations:
+                    curve[str(checkpoint)] = {
+                        "ndcg_at_10": results[name]["ndcg_at_10"],
+                        "delta_vs_pctr": results[name]["delta_vs_pctr"],
+                    }
+                else:
+                    scores = model.predict(validation_pool, ntree_end=checkpoint, thread_count=threads)
+                    curve[str(checkpoint)] = _evaluate_predictions(
+                        f"{name} @ {checkpoint}", candidates, scores, baseline
+                    )
+            learning_curve[name] = curve
 
     if compare_objectives:
         delta = results["LambdaMart"]["ndcg_at_10"] - results["YetiRank"]["ndcg_at_10"]
@@ -169,6 +189,7 @@ def compare_models(
         "features": features,
         "categorical_features": CATEGORICAL_FEATURES,
         "common_parameters": params,
+        **({"learning_curve": learning_curve} if checkpoints else {}),
         **library_metadata,
         "results": results,
     }
@@ -179,6 +200,9 @@ def main() -> None:
     parser.add_argument("--train", type=Path, default=Path("data/train.csv.gz"))
     parser.add_argument("--iterations", type=int, default=DEFAULT_ITERATIONS)
     parser.add_argument("--threads", type=int, default=8)
+    parser.add_argument(
+        "--checkpoints", type=int, nargs="+", default=[], help="evaluate intermediate CatBoost tree counts"
+    )
     feature_group = parser.add_mutually_exclusive_group()
     feature_group.add_argument("--context", choices=CONTEXT_FEATURES, help="add one context feature")
     feature_group.add_argument("--text", choices=TEXT_FEATURES, help="select a text experiment")
@@ -205,6 +229,8 @@ def main() -> None:
         suffix += "-objectives"
     if args.compare_libraries:
         suffix += "-lightgbm"
+    if args.checkpoints:
+        suffix += f"-curve-{args.iterations}"
     default_output = (
         Path("artifacts/catboost-day4-final-check.json") if args.final_check
         else Path(f"artifacts/catboost-day{DEVELOPMENT_SPLIT[1]}{suffix}.json")
@@ -219,6 +245,7 @@ def main() -> None:
             text=args.text, compare_objectives=args.compare_objectives,
             without_history=args.without_history, compare_libraries=args.compare_libraries,
             final_check=args.final_check,
+            checkpoints=tuple(args.checkpoints),
         )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)
