@@ -20,7 +20,7 @@
 
 ## Локальная оценка
 
-Установи `numpy`, `pandas`, а для полного набора тестов также `snowballstemmer==3.0.1` и `rapidfuzz==3.14.3`. Команды запускаются из корня репозитория.
+Установи `numpy`, `pandas`, а для полного набора тестов также `snowballstemmer==3.0.1`, `rapidfuzz==3.14.3` и `gensim==4.4.0`. Команды запускаются из корня репозитория.
 
 ```bash
 python run.py --day 3
@@ -108,6 +108,14 @@ python -m ranking.compare --extended-text --output artifacts/yetirank-lexical-da
 ```bash
 python -m pip install snowballstemmer==3.0.1 rapidfuzz==3.14.3
 python -m ranking.compare --morphology --output artifacts/yetirank-morphology-day3.json
+```
+
+Для проверки семантического сходства запускай обучение Word2Vec на обучающих днях и YetiRank на 34 признаках. В PowerShell фиксируем зерно хеширования перед запуском Python.
+
+```powershell
+python -m pip install gensim==4.4.0
+$env:PYTHONHASHSEED = '42'
+python -m ranking.compare --semantic --output artifacts/yetirank-semantic-day3.json
 ```
 
 Для воспроизведения эксперимента с обучением на выдачах с действиями используй следующий флаг.

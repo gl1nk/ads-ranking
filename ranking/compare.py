@@ -51,6 +51,7 @@ def compare_models(
     extended_text: bool = False,
     active_searches_only: bool = False,
     morphology: bool = False,
+    semantic: bool = False,
 ) -> dict:
     if checkpoints != tuple(sorted(set(checkpoints))) or any(
         checkpoint < 1 or checkpoint > iterations for checkpoint in checkpoints
@@ -60,7 +61,7 @@ def compare_models(
         if (
             context is not None or text is not None or without_history
             or compare_objectives or compare_libraries or checkpoints or extended_text or active_searches_only
-            or morphology
+            or morphology or semantic
         ):
             raise ValueError("--final-check uses the selected 17-feature YetiRank configuration")
         if iterations != DEFAULT_ITERATIONS:
@@ -68,6 +69,11 @@ def compare_models(
         text = SELECTED_TEXT_FEATURE
     if morphology:
         from ranking.morphology import MORPHOLOGY_FEATURES, morphology_features, stem_words
+
+        extended_text = True
+    if semantic:
+        import gensim
+        from ranking.semantic import SEMANTIC_FEATURES, WORD2VEC_PARAMETERS, fit_word_embeddings, semantic_features
 
         extended_text = True
     if extended_text:
@@ -91,6 +97,16 @@ def compare_models(
     if morphology:
         print("Fitting stem document frequencies on training titles", flush=True)
         stem_statistics = fit_title_statistics(data.loc[in_training_days, "title"], tokenize=stem_words)
+    semantic_metadata = {}
+    if semantic:
+        print("Training Word2Vec on training-day query-title pairs", flush=True)
+        embeddings = fit_word_embeddings(data.loc[in_training_days, ["query", "title"]])
+        semantic_metadata = {
+            "gensim_version": gensim.__version__,
+            "word2vec_parameters": WORD2VEC_PARAMETERS,
+            "word2vec_vocabulary_size": len(embeddings),
+        }
+        print(f"Word2Vec vocabulary: {len(embeddings)} words", flush=True)
     if active_searches_only:
         positive_searches = data.loc[in_training_days & data["target"].gt(0), "search_id"].unique()
         if not len(positive_searches):
@@ -101,7 +117,14 @@ def compare_models(
         print("Preparing extended text features", flush=True)
         additional = lexical_features(data, statistics)
         data = pd.concat([data, additional], axis=1)
-        del additional, statistics
+        del additional
+    if semantic:
+        print("Preparing semantic text features", flush=True)
+        additional = semantic_features(data, embeddings, statistics)
+        data = pd.concat([data, additional], axis=1)
+        del embeddings, additional
+    if extended_text:
+        del statistics
     if morphology:
         print("Preparing morphology and fuzzy text features", flush=True)
         additional = morphology_features(data, stem_statistics)
@@ -112,6 +135,8 @@ def compare_models(
         features.extend(LEXICAL_FEATURES)
     if morphology:
         features.extend(MORPHOLOGY_FEATURES)
+    if semantic:
+        features.extend(SEMANTIC_FEATURES)
     train, validation = split_labeled_days(data, train_days, validation_day)
     del data
 
@@ -232,6 +257,7 @@ def compare_models(
         "common_parameters": params,
         **({"learning_curve": learning_curve} if checkpoints else {}),
         **library_metadata,
+        **semantic_metadata,
         "results": results,
     }
 
@@ -249,6 +275,7 @@ def main() -> None:
     feature_group.add_argument("--text", choices=TEXT_FEATURES, help="select a text experiment")
     feature_group.add_argument("--extended-text", action="store_true", help="add BM25 and lexical matching features")
     feature_group.add_argument("--morphology", action="store_true", help="add extended text, stems, TF-IDF and fuzzy matching")
+    feature_group.add_argument("--semantic", action="store_true", help="add extended text and learned Word2Vec similarities")
     comparison_group = parser.add_mutually_exclusive_group()
     comparison_group.add_argument(
         "--compare-objectives", action="store_true", help="compare YetiRank and LambdaMart"
@@ -273,6 +300,8 @@ def main() -> None:
         suffix += "-extended-text"
     if args.morphology:
         suffix += "-morphology"
+    if args.semantic:
+        suffix += "-semantic"
     if args.active_searches_only:
         suffix += "-active-searches"
     if args.compare_objectives:
@@ -299,6 +328,7 @@ def main() -> None:
             extended_text=args.extended_text,
             active_searches_only=args.active_searches_only,
             morphology=args.morphology,
+            semantic=args.semantic,
         )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)
