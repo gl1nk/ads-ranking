@@ -96,3 +96,11 @@ python -m ranking.compare --final-check
 ```
 
 YetiRank на 17 признаках обучается на днях 0–2 и оценивается на отложенном дне 4. День 3 служит зазором. На дне 4 NDCG@10 равен 0.29143650 у YetiRank и 0.26356362 у `pctr`. Отчёт с параметрами и размерами выборок сохраняется в `artifacts/catboost-day4-final-check.json`.
+
+## Прогноз для теста
+
+```bash
+python -m ranking.score_test
+```
+
+Скрипт переобучает выбранный YetiRank на всех днях 0–4 и сохраняет 979 632 скора для дней 8–12 в `artifacts/yetirank-test-scores.csv`. Для повторного запуска укажи новый путь через `--output`.

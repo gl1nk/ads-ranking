@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from ranking.data import FINAL_SPLIT, load_labeled_days, split_labeled_days
+from ranking.data import FINAL_SPLIT, load_labeled_days, load_unlabeled_days, split_labeled_days
 
 
 class LoadLabeledDaysTest(unittest.TestCase):
@@ -49,3 +49,31 @@ class LoadLabeledDaysTest(unittest.TestCase):
         self.assertEqual(validation["day"].tolist(), [4, 4])
         self.assertEqual(validation["item_id"].tolist(), ["2", "1"])
         self.assertEqual(set(train["search_id"]) & set(validation["search_id"]), set())
+
+    def test_strict_training_read_rejects_unexpected_days(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "train.csv"
+            path.write_text(
+                "search_id,item_id,day,target,pctr\na,1,0,1,0.2\nb,2,5,0,0.1\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "unexpected days"):
+                load_labeled_days(path, (0,), {"pctr": "float64"}, allow_extra_days=False)
+
+
+class LoadUnlabeledDaysTest(unittest.TestCase):
+    def load(self, rows, days):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "test.csv"
+            path.write_text("search_id,item_id,day,pctr\n" + rows, encoding="utf-8")
+            return load_unlabeled_days(path, days, {"pctr": "float64"})
+
+    def test_preserves_string_ids_and_candidate_order_without_a_target(self):
+        data = self.load("02,001,9,0.4\n01,NA,8,0.1\n02,010,9,0.2\n", (8, 9))
+        self.assertEqual(data["search_id"].tolist(), ["02", "01", "02"])
+        self.assertEqual(data["item_id"].tolist(), ["001", "NA", "010"])
+        self.assertNotIn("target", data.columns)
+
+    def test_rejects_test_rows_outside_expected_days(self):
+        with self.assertRaisesRegex(ValueError, "unexpected days"):
+            self.load("a,1,8,0.2\nb,2,7,0.1\n", (8,))

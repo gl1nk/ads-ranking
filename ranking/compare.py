@@ -5,50 +5,29 @@ from pathlib import Path
 import catboost
 import numpy as np
 import pandas as pd
-from catboost import CatBoostRanker, CatBoostRegressor, Pool
+from catboost import CatBoostRanker, CatBoostRegressor
 
+from ranking.catboost_model import (
+    DEFAULT_ITERATIONS,
+    YETIRANK_LOSS,
+    catboost_parameters,
+    prediction_pool,
+    training_pool,
+)
 from ranking.data import DEVELOPMENT_SPLIT, FINAL_SPLIT, load_labeled_days, split_labeled_days
 from ranking.features import (
-    pctr_rank,
-    price_to_search_median,
-    query_title_overlap,
-    query_title_trigram_overlap,
+    CATEGORICAL_FEATURES,
+    CONTEXT_FEATURES,
+    SELECTED_TEXT_FEATURE,
+    TEXT_DTYPES,
+    TEXT_FEATURES,
+    prepare_features,
+    tabular_feature_dtypes,
 )
 from ranking.metrics import ndcg_at_10_by_search
 
 
-_DEFAULT_ITERATIONS = 150
-_CATEGORICAL_FEATURES = ["category", "location_id"]
-_BASE_FEATURE_DTYPES = {
-    "pctr": "float64",
-    "price": "float64",
-    "item_age_days": "float64",
-    "category": "string",
-    "location_id": "string",
-}
-_HISTORY_FEATURE_DTYPES = {
-    "user_known": "float64",
-    "user_history_present": "float64",
-    "user_views_7d": "float64",
-    "user_item_views_7d": "float64",
-    "user_logcat_views_7d": "float64",
-    "user_logcat_view_share_7d": "float64",
-    "user_item_hours_since_view": "float64",
-    "user_logcat_hours_since_view": "float64",
-    "user_logcat_median_view_price_7d": "float64",
-    "price_vs_user_logcat_median_7d": "float64",
-}
-_YETIRANK_LOSS = "YetiRank:mode=NDCG;top=10;dcg_type=Base;dcg_denominator=LogPosition"
 _LAMBDAMART_LOSS = "LambdaMart:metric=NDCG;top=10;type=Base;denominator=LogPosition"
-_CONTEXT_FEATURES = {
-    "pctr_rank": pctr_rank,
-    "price_to_search_median": price_to_search_median,
-}
-_TEXT_FEATURES = {
-    "query_title_overlap": query_title_overlap,
-    "query_title_trigram_overlap": query_title_trigram_overlap,
-}
-_TEXT_DTYPES = {"query": "string", "title": "string"}
 
 
 def _evaluate_predictions(
@@ -74,9 +53,9 @@ def compare_models(
             or compare_objectives or compare_libraries
         ):
             raise ValueError("--final-check uses the selected 17-feature YetiRank configuration")
-        if iterations != _DEFAULT_ITERATIONS:
-            raise ValueError(f"--final-check uses {_DEFAULT_ITERATIONS} iterations")
-        text = "query_title_trigram_overlap"
+        if iterations != DEFAULT_ITERATIONS:
+            raise ValueError(f"--final-check uses {DEFAULT_ITERATIONS} iterations")
+        text = SELECTED_TEXT_FEATURE
     if context is not None and text is not None:
         raise ValueError("choose one context or text feature")
     if compare_objectives and compare_libraries:
@@ -84,30 +63,12 @@ def compare_models(
     if compare_libraries:
         from ranking.lightgbm_model import predict_lightgbm
 
-    feature_dtypes = _BASE_FEATURE_DTYPES
-    if not without_history:
-        feature_dtypes = feature_dtypes | _HISTORY_FEATURE_DTYPES
-    features = list(feature_dtypes)
-    input_dtypes = feature_dtypes | _TEXT_DTYPES if text is not None else feature_dtypes
+    feature_dtypes = tabular_feature_dtypes(without_history=without_history)
+    input_dtypes = feature_dtypes | TEXT_DTYPES if text is not None else feature_dtypes
     train_days, validation_day = FINAL_SPLIT if final_check else DEVELOPMENT_SPLIT
     data = load_labeled_days(path, (*train_days, validation_day), input_dtypes)
-    for column in _CATEGORICAL_FEATURES:
-        data[column] = data[column].replace("", "__missing__")
-    if context is not None:
-        data[context] = _CONTEXT_FEATURES[context](data)
-        features.append(context)
-    if text is not None:
-        text_features = ["query_title_overlap"]
-        if text != "query_title_overlap":
-            text_features.append(text)
-        for feature in text_features:
-            data[feature] = _TEXT_FEATURES[feature](data)
-        data = data.drop(columns=list(_TEXT_DTYPES))
-        features.extend(text_features)
-
+    data, features = prepare_features(data, list(feature_dtypes), context=context, text=text)
     train, validation = split_labeled_days(data, train_days, validation_day)
-    if not train["target"].isin([0, 1, 3]).all():
-        raise ValueError("training target must be one of 0, 1, 3")
 
     candidates = validation[["search_id", "item_id", "target"]]
     baseline = ndcg_at_10_by_search(candidates.assign(score=validation["pctr"]))
@@ -124,37 +85,19 @@ def compare_models(
         )
     print(f"pctr NDCG@10 = {baseline_score:.8f}", flush=True)
 
-    train_pool = Pool(
-        train[features],
-        label=train["target"],
-        group_id=train["search_id"],
-        cat_features=_CATEGORICAL_FEATURES,
-        thread_count=threads,
-    )
-    validation_pool = Pool(
-        validation[features], cat_features=_CATEGORICAL_FEATURES, thread_count=threads
-    )
-    params = {
-        "iterations": iterations,
-        "depth": 6,
-        "learning_rate": 0.1,
-        "one_hot_max_size": 10,
-        "random_seed": 42,
-        "thread_count": threads,
-        "task_type": "CPU",
-        "boosting_type": "Plain",
-        "allow_writing_files": False,
-    }
+    train_pool = training_pool(train, features, threads)
+    validation_pool = prediction_pool(validation, features, threads)
+    params = catboost_parameters(iterations, threads)
     results = {"pctr": {"ndcg_at_10": baseline_score, "delta_vs_pctr": 0.0}}
     if compare_objectives:
         models = [
-            ("YetiRank", CatBoostRanker, _YETIRANK_LOSS),
+            ("YetiRank", CatBoostRanker, YETIRANK_LOSS),
             ("LambdaMart", CatBoostRanker, _LAMBDAMART_LOSS),
         ]
     elif compare_libraries or final_check:
-        models = [("YetiRank", CatBoostRanker, _YETIRANK_LOSS)]
+        models = [("YetiRank", CatBoostRanker, YETIRANK_LOSS)]
     else:
-        models = [("CatBoostRanker", CatBoostRanker, _YETIRANK_LOSS)]
+        models = [("CatBoostRanker", CatBoostRanker, YETIRANK_LOSS)]
         if context is None and text is None:
             models.insert(0, ("CatBoostRegressor", CatBoostRegressor, "RMSE"))
     for name, model_class, loss in models:
@@ -192,7 +135,7 @@ def compare_models(
         }
         print("Training LightGBM with lambdarank", flush=True)
         scores, version = predict_lightgbm(
-            train, validation, features, _CATEGORICAL_FEATURES, lightgbm_params, iterations
+            train, validation, features, CATEGORICAL_FEATURES, lightgbm_params, iterations
         )
         lightgbm_result = _evaluate_predictions("LightGBM", candidates, scores, baseline)
         delta = lightgbm_result["ndcg_at_10"] - results["YetiRank"]["ndcg_at_10"]
@@ -224,7 +167,7 @@ def compare_models(
             "evaluated_searches": len(baseline),
         },
         "features": features,
-        "categorical_features": _CATEGORICAL_FEATURES,
+        "categorical_features": CATEGORICAL_FEATURES,
         "common_parameters": params,
         **library_metadata,
         "results": results,
@@ -234,11 +177,11 @@ def compare_models(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run local ranking experiments or the final holdout check.")
     parser.add_argument("--train", type=Path, default=Path("data/train.csv.gz"))
-    parser.add_argument("--iterations", type=int, default=_DEFAULT_ITERATIONS)
+    parser.add_argument("--iterations", type=int, default=DEFAULT_ITERATIONS)
     parser.add_argument("--threads", type=int, default=8)
     feature_group = parser.add_mutually_exclusive_group()
-    feature_group.add_argument("--context", choices=_CONTEXT_FEATURES, help="add one context feature")
-    feature_group.add_argument("--text", choices=_TEXT_FEATURES, help="select a text experiment")
+    feature_group.add_argument("--context", choices=CONTEXT_FEATURES, help="add one context feature")
+    feature_group.add_argument("--text", choices=TEXT_FEATURES, help="select a text experiment")
     comparison_group = parser.add_mutually_exclusive_group()
     comparison_group.add_argument(
         "--compare-objectives", action="store_true", help="compare YetiRank and LambdaMart"
