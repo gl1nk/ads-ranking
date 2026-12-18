@@ -104,3 +104,12 @@ python -m ranking.score_test
 ```
 
 Скрипт переобучает выбранный YetiRank на всех днях 0–4 и сохраняет 979 632 скора для дней 8–12 в `artifacts/yetirank-test-scores.csv`. Для повторного запуска укажи новый путь через `--output`.
+
+## Сдача в Stepik
+
+```bash
+python -m ranking.submission
+python data/pack_submission.py artifacts/submission.csv --candidates data/test.csv.gz --output artifacts/submission-top10.txt
+```
+
+Первая команда собирает `submission.csv` по всем парам из шаблона, сохраняя исходные скоры. Вторая использует упаковщик из задания и записывает текст для проверочного шага Stepik. Скопируй весь `artifacts/submission-top10.txt` и приложи ссылку на репозиторий в предусмотренном для неё поле.

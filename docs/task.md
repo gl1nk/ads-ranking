@@ -32,8 +32,11 @@
 - Упаковываем CSV штатным скриптом из архива. В Stepik вставляется текст из `submission-top10.txt`.
 - К решению прикладывается доступная проверяющим ссылка на код.
 
-Команда упаковки из каталога с файлами задания и прогнозом:
+Команды сборки и упаковки из корня репозитория.
 
 ```bash
-python pack_submission.py submission.csv --candidates test.csv.gz --output submission-top10.txt
+python -m ranking.submission
+python data/pack_submission.py artifacts/submission.csv --candidates data/test.csv.gz --output artifacts/submission-top10.txt
 ```
+
+Для проверки решений используется весь текст `artifacts/submission-top10.txt`.

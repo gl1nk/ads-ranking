@@ -83,3 +83,15 @@ def split_labeled_days(
     train = data.loc[data["day"].isin(train_days)].sort_values(CANDIDATE_KEYS)
     validation = data.loc[data["day"].eq(validation_day)]
     return train, validation
+
+
+def write_csv(data: pd.DataFrame, output: Path) -> None:
+    """Write a new CSV and remove an incomplete file if serialization fails."""
+    output.parent.mkdir(parents=True, exist_ok=True)
+    stream = output.open("x", encoding="utf-8", newline="")
+    try:
+        with stream:
+            data.to_csv(stream, index=False)
+    except BaseException:
+        output.unlink(missing_ok=True)
+        raise

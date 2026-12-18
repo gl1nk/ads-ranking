@@ -18,6 +18,7 @@ from ranking.data import (
     SUBMISSION_TRAIN_DAYS,
     load_labeled_days,
     load_unlabeled_days,
+    write_csv,
 )
 from ranking.features import (
     SELECTED_TEXT_FEATURE,
@@ -93,14 +94,7 @@ def main() -> None:
 
     try:
         scored = score_test(args.train, args.test, args.threads)
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        stream = args.output.open("x", encoding="utf-8", newline="")
-        try:
-            with stream:
-                scored.to_csv(stream, index=False)
-        except BaseException:
-            args.output.unlink(missing_ok=True)
-            raise
+        write_csv(scored, args.output)
     except (OSError, ValueError, CatBoostError) as error:
         parser.error(str(error))
     print(f"Saved {len(scored)} test scores to {args.output}")
