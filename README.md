@@ -118,6 +118,12 @@ $env:PYTHONHASHSEED = '42'
 python -m ranking.compare --semantic --output artifacts/yetirank-semantic-day3.json
 ```
 
+Для сравнения расширенного контекста выдачи запусти YetiRank на 39 признаках.
+
+```bash
+python -m ranking.compare --search-context --output artifacts/yetirank-search-context-day3.json
+```
+
 Для воспроизведения эксперимента с обучением на выдачах с действиями используй следующий флаг.
 
 ```bash

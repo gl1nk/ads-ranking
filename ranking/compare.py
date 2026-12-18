@@ -52,6 +52,7 @@ def compare_models(
     active_searches_only: bool = False,
     morphology: bool = False,
     semantic: bool = False,
+    search_context: bool = False,
 ) -> dict:
     if checkpoints != tuple(sorted(set(checkpoints))) or any(
         checkpoint < 1 or checkpoint > iterations for checkpoint in checkpoints
@@ -61,7 +62,7 @@ def compare_models(
         if (
             context is not None or text is not None or without_history
             or compare_objectives or compare_libraries or checkpoints or extended_text or active_searches_only
-            or morphology or semantic
+            or morphology or semantic or search_context
         ):
             raise ValueError("--final-check uses the selected 17-feature YetiRank configuration")
         if iterations != DEFAULT_ITERATIONS:
@@ -74,6 +75,10 @@ def compare_models(
     if semantic:
         import gensim
         from ranking.semantic import SEMANTIC_FEATURES, WORD2VEC_PARAMETERS, fit_word_embeddings, semantic_features
+
+        extended_text = True
+    if search_context:
+        from ranking.search_context import SEARCH_CONTEXT_FEATURES, search_context_features
 
         extended_text = True
     if extended_text:
@@ -137,6 +142,12 @@ def compare_models(
         features.extend(MORPHOLOGY_FEATURES)
     if semantic:
         features.extend(SEMANTIC_FEATURES)
+    if search_context:
+        print("Preparing relative search context features", flush=True)
+        additional = search_context_features(data)
+        data = pd.concat([data, additional], axis=1)
+        features.extend(SEARCH_CONTEXT_FEATURES)
+        del additional
     train, validation = split_labeled_days(data, train_days, validation_day)
     del data
 
@@ -288,6 +299,7 @@ def main() -> None:
     )
     parser.add_argument("--without-history", action="store_true", help="exclude all viewing history features")
     parser.add_argument("--active-searches-only", action="store_true", help="train only on searches with at least one action")
+    parser.add_argument("--search-context", action="store_true", help="add extended text and relative search context")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.iterations < 1 or args.threads < 1:
@@ -302,6 +314,8 @@ def main() -> None:
         suffix += "-morphology"
     if args.semantic:
         suffix += "-semantic"
+    if args.search_context:
+        suffix += "-search-context"
     if args.active_searches_only:
         suffix += "-active-searches"
     if args.compare_objectives:
@@ -329,6 +343,7 @@ def main() -> None:
             active_searches_only=args.active_searches_only,
             morphology=args.morphology,
             semantic=args.semantic,
+            search_context=args.search_context,
         )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)
