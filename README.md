@@ -124,6 +124,15 @@ python -m ranking.compare --semantic --output artifacts/yetirank-semantic-day3.j
 python -m ranking.compare --search-context --output artifacts/yetirank-search-context-day3.json
 ```
 
+Для проверки добавочной пользы предобученных многоязычных векторов на этом наборе установи Model2Vec. Веса зафиксированной версии будут скачаны при первом запуске в локальный `artifacts/pretrained-models/`.
+
+```powershell
+python -m pip install model2vec==0.13.0
+$env:HF_HOME = Join-Path (Get-Location) 'artifacts/hf-cache'
+$env:HF_HUB_DISABLE_XET = '1'
+python -m ranking.compare --search-context --pretrained --output artifacts/yetirank-pretrained-context-day3.json
+```
+
 Для воспроизведения эксперимента с обучением на выдачах с действиями используй следующий флаг.
 
 ```bash

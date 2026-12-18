@@ -53,6 +53,7 @@ def compare_models(
     morphology: bool = False,
     semantic: bool = False,
     search_context: bool = False,
+    pretrained: bool = False,
 ) -> dict:
     if checkpoints != tuple(sorted(set(checkpoints))) or any(
         checkpoint < 1 or checkpoint > iterations for checkpoint in checkpoints
@@ -62,7 +63,7 @@ def compare_models(
         if (
             context is not None or text is not None or without_history
             or compare_objectives or compare_libraries or checkpoints or extended_text or active_searches_only
-            or morphology or semantic or search_context
+            or morphology or semantic or search_context or pretrained
         ):
             raise ValueError("--final-check uses the selected 17-feature YetiRank configuration")
         if iterations != DEFAULT_ITERATIONS:
@@ -79,6 +80,14 @@ def compare_models(
         extended_text = True
     if search_context:
         from ranking.search_context import SEARCH_CONTEXT_FEATURES, search_context_features
+
+        extended_text = True
+    if pretrained:
+        from importlib.metadata import version
+        from ranking.pretrained import (
+            PRETRAINED_FEATURES, PRETRAINED_MODEL_ID, PRETRAINED_REVISION,
+            load_pretrained_encoder, pretrained_features,
+        )
 
         extended_text = True
     if extended_text:
@@ -128,6 +137,19 @@ def compare_models(
         additional = semantic_features(data, embeddings, statistics)
         data = pd.concat([data, additional], axis=1)
         del embeddings, additional
+    pretrained_metadata = {}
+    if pretrained:
+        print("Loading frozen pretrained multilingual embeddings", flush=True)
+        encoder = load_pretrained_encoder()
+        print("Preparing pretrained text similarities", flush=True)
+        additional = pretrained_features(data, encoder, statistics)
+        data = pd.concat([data, additional], axis=1)
+        del additional, encoder
+        pretrained_metadata = {
+            "pretrained_model": PRETRAINED_MODEL_ID,
+            "pretrained_revision": PRETRAINED_REVISION,
+            "model2vec_version": version("model2vec"),
+        }
     if extended_text:
         del statistics
     if morphology:
@@ -148,6 +170,8 @@ def compare_models(
         data = pd.concat([data, additional], axis=1)
         features.extend(SEARCH_CONTEXT_FEATURES)
         del additional
+    if pretrained:
+        features.extend(PRETRAINED_FEATURES)
     train, validation = split_labeled_days(data, train_days, validation_day)
     del data
 
@@ -269,6 +293,7 @@ def compare_models(
         **({"learning_curve": learning_curve} if checkpoints else {}),
         **library_metadata,
         **semantic_metadata,
+        **pretrained_metadata,
         "results": results,
     }
 
@@ -287,6 +312,7 @@ def main() -> None:
     feature_group.add_argument("--extended-text", action="store_true", help="add BM25 and lexical matching features")
     feature_group.add_argument("--morphology", action="store_true", help="add extended text, stems, TF-IDF and fuzzy matching")
     feature_group.add_argument("--semantic", action="store_true", help="add extended text and learned Word2Vec similarities")
+    feature_group.add_argument("--pretrained", action="store_true", help="add extended text and frozen multilingual embeddings")
     comparison_group = parser.add_mutually_exclusive_group()
     comparison_group.add_argument(
         "--compare-objectives", action="store_true", help="compare YetiRank and LambdaMart"
@@ -314,6 +340,8 @@ def main() -> None:
         suffix += "-morphology"
     if args.semantic:
         suffix += "-semantic"
+    if args.pretrained:
+        suffix += "-pretrained"
     if args.search_context:
         suffix += "-search-context"
     if args.active_searches_only:
@@ -344,6 +372,7 @@ def main() -> None:
             morphology=args.morphology,
             semantic=args.semantic,
             search_context=args.search_context,
+            pretrained=args.pretrained,
         )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)
