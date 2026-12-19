@@ -63,6 +63,7 @@ def compare_models(
     tune_catboost: bool = False,
     compare_alternatives: bool = False,
     learning_rate: float = DEFAULT_LEARNING_RATE,
+    past_impressions: bool = False,
 ) -> dict:
     if not np.isfinite(learning_rate) or learning_rate <= 0:
         raise ValueError("learning rate must be finite and positive")
@@ -75,7 +76,7 @@ def compare_models(
             context is not None or text is not None or without_history
             or compare_objectives or compare_libraries or checkpoints or extended_text or active_searches_only
             or morphology or semantic or search_context or pretrained or blink or tune_catboost
-            or compare_alternatives
+            or compare_alternatives or past_impressions
         ):
             raise ValueError("--final-check uses the selected 17-feature YetiRank configuration")
         if iterations != DEFAULT_ITERATIONS or learning_rate != DEFAULT_LEARNING_RATE:
@@ -92,6 +93,10 @@ def compare_models(
         extended_text = True
     if search_context:
         from ranking.search_context import SEARCH_CONTEXT_FEATURES, search_context_features
+
+        extended_text = True
+    if past_impressions:
+        from ranking.past_impressions import PAST_IMPRESSION_FEATURES, past_impression_features
 
         extended_text = True
     if pretrained or blink:
@@ -121,6 +126,23 @@ def compare_models(
     train_days, validation_day = FINAL_SPLIT if final_check else DEVELOPMENT_SPLIT
     data = load_labeled_days(path, (*train_days, validation_day), input_dtypes)
     in_training_days = data["day"].isin(train_days)
+    past_metadata = {}
+    if past_impressions:
+        print("Preparing strictly earlier impression statistics", flush=True)
+        additional = past_impression_features(data, train_days)
+        coverage_columns = [
+            "item_past_impressions", "title_past_impressions", "query_item_past_impressions",
+            "query_past_searches", "category_location_past_impressions",
+        ]
+        coverage = additional[coverage_columns].gt(0).groupby(data["day"]).mean()
+        past_metadata = {
+            "past_impression_history_days": train_days,
+            "past_impression_coverage_by_day": {
+                str(day): row.to_dict() for day, row in coverage.iterrows()
+            },
+        }
+        data = pd.concat([data, additional], axis=1)
+        del additional
     if extended_text:
         statistics = fit_title_statistics(data.loc[in_training_days, "title"])
     if morphology:
@@ -202,6 +224,8 @@ def compare_models(
         features.extend(PRETRAINED_FEATURES)
     if blink:
         features.extend(BLINK_FEATURES)
+    if past_impressions:
+        features.extend(PAST_IMPRESSION_FEATURES)
     train, validation = split_labeled_days(data, train_days, validation_day)
     del data
 
@@ -338,6 +362,7 @@ def compare_models(
         **library_metadata,
         **semantic_metadata,
         **pretrained_metadata,
+        **past_metadata,
         "results": results,
     }
 
@@ -378,6 +403,7 @@ def main() -> None:
     parser.add_argument("--active-searches-only", action="store_true", help="train only on searches with at least one action")
     parser.add_argument("--search-context", action="store_true", help="add extended text and relative search context")
     parser.add_argument("--blink", action="store_true", help="add five frozen Blink multilingual embedding similarities")
+    parser.add_argument("--past-impressions", action="store_true", help="add statistics from strictly earlier impressions")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.iterations < 1 or args.threads < 1:
@@ -398,6 +424,8 @@ def main() -> None:
         suffix += "-blink"
     if args.search_context:
         suffix += "-search-context"
+    if args.past_impressions:
+        suffix += "-past-impressions"
     if args.active_searches_only:
         suffix += "-active-searches"
     if args.compare_objectives:
@@ -437,6 +465,7 @@ def main() -> None:
             tune_catboost=args.tune_catboost,
             compare_alternatives=args.compare_alternatives,
             learning_rate=args.learning_rate,
+            past_impressions=args.past_impressions,
         )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)
