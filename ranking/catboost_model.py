@@ -5,14 +5,17 @@ from ranking.features import CATEGORICAL_FEATURES
 
 
 DEFAULT_ITERATIONS = 150
+DEFAULT_LEARNING_RATE = 0.1
 YETIRANK_LOSS = "YetiRank:mode=NDCG;top=10;dcg_type=Base;dcg_denominator=LogPosition"
 
 
-def catboost_parameters(iterations: int, threads: int) -> dict:
+def catboost_parameters(
+    iterations: int, threads: int, *, learning_rate: float = DEFAULT_LEARNING_RATE,
+) -> dict:
     return {
         "iterations": iterations,
         "depth": 6,
-        "learning_rate": 0.1,
+        "learning_rate": learning_rate,
         "one_hot_max_size": 10,
         "random_seed": 42,
         "thread_count": threads,

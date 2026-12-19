@@ -9,6 +9,7 @@ from catboost import CatBoostRanker, CatBoostRegressor
 
 from ranking.catboost_model import (
     DEFAULT_ITERATIONS,
+    DEFAULT_LEARNING_RATE,
     YETIRANK_LOSS,
     catboost_parameters,
     prediction_pool,
@@ -61,7 +62,10 @@ def compare_models(
     blink: bool = False,
     tune_catboost: bool = False,
     compare_alternatives: bool = False,
+    learning_rate: float = DEFAULT_LEARNING_RATE,
 ) -> dict:
+    if not np.isfinite(learning_rate) or learning_rate <= 0:
+        raise ValueError("learning rate must be finite and positive")
     if checkpoints != tuple(sorted(set(checkpoints))) or any(
         checkpoint < 1 or checkpoint > iterations for checkpoint in checkpoints
     ):
@@ -74,8 +78,8 @@ def compare_models(
             or compare_alternatives
         ):
             raise ValueError("--final-check uses the selected 17-feature YetiRank configuration")
-        if iterations != DEFAULT_ITERATIONS:
-            raise ValueError(f"--final-check uses {DEFAULT_ITERATIONS} iterations")
+        if iterations != DEFAULT_ITERATIONS or learning_rate != DEFAULT_LEARNING_RATE:
+            raise ValueError(f"--final-check uses {DEFAULT_ITERATIONS} iterations and learning rate {DEFAULT_LEARNING_RATE}")
         text = SELECTED_TEXT_FEATURE
     if morphology:
         from ranking.morphology import MORPHOLOGY_FEATURES, morphology_features, stem_words
@@ -107,6 +111,8 @@ def compare_models(
         raise ValueError("choose one context or text feature")
     if sum((compare_objectives, compare_libraries, tune_catboost, compare_alternatives)) > 1:
         raise ValueError("choose one model comparison mode")
+    if tune_catboost and learning_rate != DEFAULT_LEARNING_RATE:
+        raise ValueError("--tune-catboost compares predefined learning rates")
     if compare_libraries or compare_alternatives:
         from ranking.lightgbm_model import predict_lightgbm
 
@@ -216,7 +222,7 @@ def compare_models(
 
     train_pool = training_pool(train, features, threads)
     validation_pool = prediction_pool(validation, features, threads)
-    params = catboost_parameters(iterations, threads)
+    params = catboost_parameters(iterations, threads, learning_rate=learning_rate)
     results = {"pctr": {"ndcg_at_10": baseline_score, "delta_vs_pctr": 0.0}}
     parameter_overrides = _TUNING_OVERRIDES if tune_catboost else {}
     if compare_objectives:
@@ -340,6 +346,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run local ranking experiments or the final holdout check.")
     parser.add_argument("--train", type=Path, default=Path("data/train.csv.gz"))
     parser.add_argument("--iterations", type=int, default=DEFAULT_ITERATIONS)
+    parser.add_argument("--learning-rate", type=float, default=DEFAULT_LEARNING_RATE)
     parser.add_argument("--threads", type=int, default=8)
     parser.add_argument(
         "--checkpoints", type=int, nargs="+", default=[], help="evaluate intermediate CatBoost tree counts"
@@ -403,6 +410,8 @@ def main() -> None:
         suffix += "-alternatives"
     if args.checkpoints:
         suffix += f"-curve-{args.iterations}"
+    if args.learning_rate != DEFAULT_LEARNING_RATE:
+        suffix += f"-rate-{args.learning_rate:g}"
     default_output = (
         Path("artifacts/catboost-day4-final-check.json") if args.final_check
         else Path(f"artifacts/catboost-day{DEVELOPMENT_SPLIT[1]}{suffix}.json")
@@ -427,6 +436,7 @@ def main() -> None:
             blink=args.blink,
             tune_catboost=args.tune_catboost,
             compare_alternatives=args.compare_alternatives,
+            learning_rate=args.learning_rate,
         )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)

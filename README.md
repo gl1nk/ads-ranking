@@ -145,6 +145,18 @@ python -m ranking.compare --search-context --pretrained --blink --output artifac
 python -m ranking.compare --search-context --pretrained --tune-catboost --output artifacts/yetirank-tuning-day3.json
 ```
 
+Для подбора числа деревьев при скорости обучения 0.05 измеряем несколько срезов одной модели на 44 признаках.
+
+```powershell
+python -m ranking.compare --search-context --pretrained --learning-rate 0.05 --iterations 400 --checkpoints 75 100 150 200 250 300 350 400 --output artifacts/yetirank-44-rate005-curve-day3.json
+```
+
+Проверенная лучшая конфигурация на дне 3 использует 250 деревьев и даёт 0.29698740.
+
+```powershell
+python -m ranking.compare --search-context --pretrained --learning-rate 0.05 --iterations 250 --output artifacts/yetirank-44-rate005-250-day3.json
+```
+
 Для сравнения альтернативных моделей на двух расширенных наборах признаков используй LightGBM 4.7.0 и следующие запуски. Каждый обучает три модели на общей таблице признаков; контрольный YetiRank на каждой конфигурации уже измерен.
 
 ```powershell
