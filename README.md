@@ -236,6 +236,13 @@ python -m ranking.blend_saved --neighbor-scores artifacts/query-softmax-neighbor
 python -m ranking.compare --search-context --pretrained --past-impressions --neighbors --query-softmax --task-type GPU --learning-rate 0.05 --iterations 1000 --checkpoints 500 600 700 800 900 1000 --model-scores-output artifacts/query-softmax-neighbors-1000-day3-scores.csv --best-checkpoint-scores-output artifacts/query-softmax-neighbors-1000-best-day3-scores.csv --output artifacts/query-softmax-neighbors-1000-curve-day3.json
 ```
 
+Чтобы сравнить глубину и скорость обучения QuerySoftMax67 за один расчёт признаков, используй `--tune-query-softmax`. Во второй команде выбирается лучшая из двух альтернатив по её столбцу скоров и проверяется фиксированный вес 0.55.
+
+```powershell
+python -m ranking.compare --search-context --pretrained --past-impressions --neighbors --tune-query-softmax --task-type GPU --learning-rate 0.05 --iterations 500 --model-scores-output artifacts/query-softmax-neighbors-hyperparams-day3-scores.csv --output artifacts/query-softmax-neighbors-hyperparams-day3.json
+python -m ranking.blend_saved --neighbor-scores artifacts/query-softmax-neighbors-hyperparams-day3-scores.csv --neighbor-score-column QuerySoftMax-rate0025 --neighbor-weights 0.55 --scores-output artifacts/yeti-querysoftmax-neighbors-rate0025-blend-day3-scores.csv --output artifacts/yeti-querysoftmax-neighbors-rate0025-blend-day3.json
+```
+
 Для сравнения альтернативных моделей на двух расширенных наборах признаков используй LightGBM 4.7.0 и следующие запуски. Каждый обучает три модели на общей таблице признаков; контрольный YetiRank на каждой конфигурации уже измерен.
 
 ```powershell

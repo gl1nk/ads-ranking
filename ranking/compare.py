@@ -34,6 +34,10 @@ _TUNING_OVERRIDES = {
     "YetiRank-depth8": {"depth": 8},
     "YetiRank-rate005": {"learning_rate": 0.05},
 }
+_QUERY_SOFTMAX_TUNING_OVERRIDES = {
+    "QuerySoftMax-depth8": {"depth": 8, "learning_rate": 0.05},
+    "QuerySoftMax-rate0025": {"depth": 6, "learning_rate": 0.025},
+}
 
 
 def _evaluate_predictions(
@@ -75,6 +79,7 @@ def compare_models(
     expected_pctr: bool = False,
     neighbors: bool = False,
     best_checkpoint_scores_output: Path | None = None,
+    tune_query_softmax: bool = False,
 ) -> dict:
     ensemble_mode = compare_ensemble or score_ensemble
     paired_feature_mode = ensemble_mode or compare_query_softmax
@@ -82,7 +87,7 @@ def compare_models(
         raise ValueError("--score-ensemble requires --ensemble-scores-output")
     if ensemble_scores_output is not None and (not ensemble_mode or ensemble_scores_output.exists()):
         raise ValueError("ensemble scores require an ensemble mode and a new output path")
-    if model_scores_output is not None and (not (compare_query_softmax or query_softmax) or model_scores_output.exists()):
+    if model_scores_output is not None and (not (compare_query_softmax or query_softmax or tune_query_softmax) or model_scores_output.exists()):
         raise ValueError("model scores require a QuerySoftMax mode and a new output path")
     if best_checkpoint_scores_output is not None:
         if not query_softmax or not checkpoints or best_checkpoint_scores_output.exists():
@@ -100,7 +105,7 @@ def compare_models(
             context is not None or text is not None or without_history or without_view_recency
             or compare_objectives or compare_libraries or checkpoints or extended_text or active_searches_only
             or morphology or semantic or search_context or pretrained or blink or tune_catboost
-            or compare_alternatives or past_impressions or paired_feature_mode or query_softmax or expected_pctr or neighbors
+            or compare_alternatives or past_impressions or paired_feature_mode or query_softmax or expected_pctr or neighbors or tune_query_softmax
         ):
             raise ValueError("--final-check uses the selected 17-feature YetiRank configuration")
         if iterations != DEFAULT_ITERATIONS or learning_rate != DEFAULT_LEARNING_RATE or task_type != "CPU":
@@ -146,7 +151,7 @@ def compare_models(
         text = SELECTED_TEXT_FEATURE
     if context is not None and text is not None:
         raise ValueError("choose one context or text feature")
-    if sum((compare_objectives, compare_libraries, tune_catboost, compare_alternatives, compare_ensemble, score_ensemble, compare_query_softmax, query_softmax)) > 1:
+    if sum((compare_objectives, compare_libraries, tune_catboost, compare_alternatives, compare_ensemble, score_ensemble, compare_query_softmax, query_softmax, tune_query_softmax)) > 1:
         raise ValueError("choose one model comparison mode")
     if tune_catboost and learning_rate != DEFAULT_LEARNING_RATE:
         raise ValueError("--tune-catboost compares predefined learning rates")
@@ -321,6 +326,9 @@ def compare_models(
         models = [("YetiRank", CatBoostRanker, YETIRANK_LOSS)]
     elif tune_catboost:
         models = [(name, CatBoostRanker, YETIRANK_LOSS) for name in parameter_overrides]
+    elif tune_query_softmax:
+        parameter_overrides = _QUERY_SOFTMAX_TUNING_OVERRIDES
+        models = [(name, CatBoostRanker, "QuerySoftMax") for name in parameter_overrides]
     elif compare_alternatives:
         models = [
             ("CatBoostRegressor", CatBoostRegressor, "RMSE"),
@@ -358,14 +366,14 @@ def compare_models(
             validation_pool = prediction_pool(validation, model_features, threads)
         print(f"Training {name} with {loss}", flush=True)
         model_params = params | parameter_overrides.get(name, {})
-        if tune_catboost:
+        if tune_catboost or tune_query_softmax:
             print(f"Depth: {model_params['depth']}; learning rate: {model_params['learning_rate']}", flush=True)
         model = model_class(loss_function=loss, verbose=25, **model_params)
         model.fit(train_pool)
         scores = model.predict(validation_pool, thread_count=threads)
         results[name] = {
             "loss_function": loss,
-            **({"parameters": model_params} if tune_catboost or paired_feature_mode else {}),
+            **({"parameters": model_params} if tune_catboost or tune_query_softmax or paired_feature_mode else {}),
             **({"features": model_features} if paired_feature_mode else {}),
             **_evaluate_predictions(name, candidates, scores, baseline),
         }
@@ -546,6 +554,7 @@ def main() -> None:
         "--compare-query-softmax", action="store_true", help="compare QuerySoftMax on 44 and 58 features"
     )
     comparison_group.add_argument("--query-softmax", action="store_true", help="train QuerySoftMax on the selected features")
+    comparison_group.add_argument("--tune-query-softmax", action="store_true", help="compare QuerySoftMax depth 8 at rate 0.05 and depth 6 at rate 0.025")
     parser.add_argument("--without-history", action="store_true", help="exclude all viewing history features")
     parser.add_argument("--without-view-recency", action="store_true", help="exclude the two hours-since-view fields")
     parser.add_argument("--active-searches-only", action="store_true", help="train only on searches with at least one action")
@@ -603,6 +612,8 @@ def main() -> None:
         suffix += "-query-softmax"
     if args.query_softmax:
         suffix += "-query-softmax-single"
+    if args.tune_query_softmax:
+        suffix += "-query-softmax-tune"
     if args.checkpoints:
         suffix += f"-curve-{args.iterations}"
     if args.learning_rate != DEFAULT_LEARNING_RATE:
@@ -652,6 +663,7 @@ def main() -> None:
             expected_pctr=args.expected_pctr,
             neighbors=args.neighbors,
             best_checkpoint_scores_output=args.best_checkpoint_scores_output,
+            tune_query_softmax=args.tune_query_softmax,
         )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)

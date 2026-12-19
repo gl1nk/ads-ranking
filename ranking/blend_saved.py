@@ -2,6 +2,8 @@ import argparse
 import json
 from pathlib import Path
 
+import pandas as pd
+
 from ranking.data import CANDIDATE_KEYS, DEVELOPMENT_SPLIT, load_labeled_days, read_candidate_scores, write_csv
 from ranking.ensemble import blend_scores, normalize_within_search
 from ranking.metrics import ndcg_at_10_by_search
@@ -57,7 +59,7 @@ def compare_saved_blends(train_path: Path, base_path: Path, alternative_path: Pa
 
 def compare_neighbor_blends(
     train_path: Path, yeti_path: Path, previous_path: Path, neighbor_path: Path, scores_output: Path,
-    *, neighbor_weights: tuple[float, ...] | None = None,
+    *, neighbor_weights: tuple[float, ...] | None = None, neighbor_score_column: str | None = None,
 ) -> dict:
     configurations = NEIGHBOR_BLEND_WEIGHTS
     if neighbor_weights is not None:
@@ -72,10 +74,18 @@ def compare_neighbor_blends(
         }
     _, day = DEVELOPMENT_SPLIT
     candidates = load_labeled_days(train_path, (day,), {"pctr": "float64"})
+    score_columns = ["QuerySoftMax"]
+    if neighbor_score_column is not None:
+        score_columns = [column for column in pd.read_csv(neighbor_path, nrows=0).columns if column not in CANDIDATE_KEYS]
+        if neighbor_score_column not in score_columns:
+            raise ValueError(f"{neighbor_path} does not contain score column {neighbor_score_column}")
+    else:
+        neighbor_score_column = "QuerySoftMax"
+    neighbor_scores = read_candidate_scores(neighbor_path, candidates, score_columns)
     predictions = {
         "YetiRankEnsemble": read_candidate_scores(yeti_path, candidates, ["score"])["score"].to_numpy(),
         "PreviousBlend": read_candidate_scores(previous_path, candidates, ["score"])["score"].to_numpy(),
-        "QuerySoftMax67": read_candidate_scores(neighbor_path, candidates, ["QuerySoftMax"])["QuerySoftMax"].to_numpy(),
+        "QuerySoftMax67": neighbor_scores[neighbor_score_column].to_numpy(),
     }
     baseline = ndcg_at_10_by_search(candidates.assign(score=predictions["PreviousBlend"]))
     if baseline.empty:
@@ -105,6 +115,7 @@ def compare_neighbor_blends(
     return {
         "validation_day": day, "candidates": len(candidates), "evaluated_searches": len(baseline),
         "yeti_scores": str(yeti_path), "previous_blend_scores": str(previous_path), "neighbor_scores": str(neighbor_path),
+        "neighbor_score_column": neighbor_score_column,
         "individual_ndcg_at_10": individual, "normalization": "within_search_zscore_ddof_0",
         "results": results, "best_blend": best, "best_scores_output": str(scores_output),
     }
@@ -116,6 +127,7 @@ def main() -> None:
     parser.add_argument("--base", type=Path, default=Path("artifacts/ensemble-fixed-day3-scores.csv"))
     parser.add_argument("--alternatives", type=Path, default=Path("artifacts/query-softmax-gpu-day3-scores.csv"))
     parser.add_argument("--neighbor-scores", type=Path, help="compare QuerySoftMax67 replacement and additions to the previous blend")
+    parser.add_argument("--neighbor-score-column", help="column with the selected QuerySoftMax predictions in a multi-model score table")
     parser.add_argument("--neighbor-weights", type=float, nargs="+", help="compare only these QuerySoftMax67 weights against the previous blend")
     parser.add_argument("--previous-blend", type=Path, default=Path("artifacts/yeti-querysoftmax-blend-day3-scores.csv"))
     parser.add_argument("--scores-output", type=Path)
@@ -123,6 +135,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.neighbor_weights is not None and args.neighbor_scores is None:
         parser.error("--neighbor-weights requires --neighbor-scores")
+    if args.neighbor_score_column is not None and args.neighbor_scores is None:
+        parser.error("--neighbor-score-column requires --neighbor-scores")
     if args.neighbor_weights is not None:
         prefix = "yeti-querysoftmax-neighbors-tuned"
     else:
@@ -135,6 +149,7 @@ def main() -> None:
         report = compare_neighbor_blends(
             args.train, args.base, args.previous_blend, args.neighbor_scores, args.scores_output,
             neighbor_weights=tuple(args.neighbor_weights) if args.neighbor_weights is not None else None,
+            neighbor_score_column=args.neighbor_score_column,
         )
     else:
         report = compare_saved_blends(args.train, args.base, args.alternatives, args.scores_output)

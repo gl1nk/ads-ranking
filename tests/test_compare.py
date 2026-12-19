@@ -10,8 +10,8 @@ from ranking.compare import compare_models
 
 
 class CompareCheckpointTest(unittest.TestCase):
-    def test_best_checkpoint_and_full_model_scores_are_saved_separately(self):
-        data = pd.DataFrame({
+    def setUp(self):
+        self.data = pd.DataFrame({
             "search_id": ["s0", "s0", "s1", "s1", "s3", "s3"],
             "item_id": ["a", "b"] * 3,
             "day": [0, 0, 1, 1, 3, 3],
@@ -22,11 +22,13 @@ class CompareCheckpointTest(unittest.TestCase):
             "category": ["category"] * 6,
             "location_id": ["location"] * 6,
         })
+
+    def test_best_checkpoint_and_full_model_scores_are_saved_separately(self):
         with TemporaryDirectory() as directory:
             train = Path(directory) / "train.csv"
             full = Path(directory) / "full.csv"
             best = Path(directory) / "best.csv"
-            data.to_csv(train, index=False)
+            self.data.to_csv(train, index=False)
             with patch("ranking.compare.CatBoostRanker") as ranker:
                 ranker.return_value.predict.side_effect = lambda pool, *, ntree_end=0, thread_count: (
                     np.array([1.0, 0.0]) if ntree_end == 2 else np.array([0.0, 1.0])
@@ -41,3 +43,25 @@ class CompareCheckpointTest(unittest.TestCase):
             self.assertEqual(pd.read_csv(best)["QuerySoftMax"].tolist(), [1.0, 0.0])
             self.assertEqual(pd.read_csv(full)["QuerySoftMax"].tolist(), [0.0, 1.0])
             self.assertEqual(report["best_checkpoint_scores_output"], str(best))
+
+    def test_gpu_tuning_shares_pools_and_records_both_parameter_sets(self):
+        with TemporaryDirectory() as directory:
+            train = Path(directory) / "train.csv"
+            scores = Path(directory) / "scores.csv"
+            self.data.to_csv(train, index=False)
+            with patch("ranking.compare.CatBoostRanker") as ranker:
+                ranker.return_value.predict.side_effect = [np.array([1., 0.]), np.array([0., 1.])]
+                report = compare_models(
+                    train, 500, 1, without_history=True, tune_query_softmax=True,
+                    learning_rate=0.05, task_type="GPU", model_scores_output=scores,
+                )
+                calls = [call.kwargs for call in ranker.call_args_list]
+                self.assertEqual(len(calls), 2)
+                self.assertEqual([(p["depth"], p["learning_rate"]) for p in calls], [(8, 0.05), (6, 0.025)])
+                self.assertTrue(all(p["task_type"] == "GPU" and p["iterations"] == 500 for p in calls))
+                fits = ranker.return_value.fit.call_args_list
+                self.assertIs(fits[0].args[0], fits[1].args[0])
+            for name, params in zip(("QuerySoftMax-depth8", "QuerySoftMax-rate0025"), calls, strict=True):
+                self.assertEqual(report["results"][name]["parameters"], {k: v for k, v in params.items() if k not in {"loss_function", "verbose"}})
+            self.assertEqual(pd.read_csv(scores)["QuerySoftMax-depth8"].tolist(), [1., 0.])
+            self.assertEqual(pd.read_csv(scores)["QuerySoftMax-rate0025"].tolist(), [0., 1.])
