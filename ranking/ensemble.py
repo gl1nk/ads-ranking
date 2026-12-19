@@ -16,6 +16,7 @@ ENSEMBLE_WEIGHTS = {
     "yeti44_25_yeti58_25_reg44_50": {"YetiRank44": 0.25, "YetiRank58": 0.25, "CatBoostRegressor44": 0.50},
     "equal_three": {"YetiRank44": 1 / 3, "YetiRank58": 1 / 3, "CatBoostRegressor44": 1 / 3},
 }
+SELECTED_ENSEMBLE_NAME = "yeti44_50_yeti58_50"
 
 
 def normalize_within_search(search_ids: pd.Series, scores: np.ndarray) -> np.ndarray:

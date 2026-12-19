@@ -15,7 +15,7 @@ from ranking.catboost_model import (
     prediction_pool,
     training_pool,
 )
-from ranking.data import DEVELOPMENT_SPLIT, FINAL_SPLIT, load_labeled_days, split_labeled_days
+from ranking.data import CANDIDATE_KEYS, DEVELOPMENT_SPLIT, FINAL_SPLIT, load_labeled_days, split_labeled_days, write_csv
 from ranking.features import (
     CATEGORICAL_FEATURES,
     CONTEXT_FEATURES,
@@ -65,7 +65,14 @@ def compare_models(
     learning_rate: float = DEFAULT_LEARNING_RATE,
     past_impressions: bool = False,
     compare_ensemble: bool = False,
+    score_ensemble: bool = False,
+    ensemble_scores_output: Path | None = None,
 ) -> dict:
+    ensemble_mode = compare_ensemble or score_ensemble
+    if score_ensemble and ensemble_scores_output is None:
+        raise ValueError("--score-ensemble requires --ensemble-scores-output")
+    if ensemble_scores_output is not None and (not ensemble_mode or ensemble_scores_output.exists()):
+        raise ValueError("ensemble scores require an ensemble mode and a new output path")
     if not np.isfinite(learning_rate) or learning_rate <= 0:
         raise ValueError("learning rate must be finite and positive")
     if checkpoints != tuple(sorted(set(checkpoints))) or any(
@@ -77,16 +84,16 @@ def compare_models(
             context is not None or text is not None or without_history
             or compare_objectives or compare_libraries or checkpoints or extended_text or active_searches_only
             or morphology or semantic or search_context or pretrained or blink or tune_catboost
-            or compare_alternatives or past_impressions or compare_ensemble
+            or compare_alternatives or past_impressions or ensemble_mode
         ):
             raise ValueError("--final-check uses the selected 17-feature YetiRank configuration")
         if iterations != DEFAULT_ITERATIONS or learning_rate != DEFAULT_LEARNING_RATE:
             raise ValueError(f"--final-check uses {DEFAULT_ITERATIONS} iterations and learning rate {DEFAULT_LEARNING_RATE}")
         text = SELECTED_TEXT_FEATURE
-    if compare_ensemble:
+    if ensemble_mode:
         if context is not None or text is not None or without_history or active_searches_only or morphology or semantic or blink or checkpoints:
             raise ValueError("--compare-ensemble uses the selected 44- and 58-feature configurations")
-        from ranking.ensemble import ENSEMBLE_WEIGHTS, blend_scores, normalize_within_search
+        from ranking.ensemble import ENSEMBLE_WEIGHTS, SELECTED_ENSEMBLE_NAME, blend_scores, normalize_within_search
 
         search_context = pretrained = past_impressions = True
     if morphology:
@@ -121,7 +128,7 @@ def compare_models(
         text = SELECTED_TEXT_FEATURE
     if context is not None and text is not None:
         raise ValueError("choose one context or text feature")
-    if sum((compare_objectives, compare_libraries, tune_catboost, compare_alternatives, compare_ensemble)) > 1:
+    if sum((compare_objectives, compare_libraries, tune_catboost, compare_alternatives, compare_ensemble, score_ensemble)) > 1:
         raise ValueError("choose one model comparison mode")
     if tune_catboost and learning_rate != DEFAULT_LEARNING_RATE:
         raise ValueError("--tune-catboost compares predefined learning rates")
@@ -252,7 +259,7 @@ def compare_models(
     print(f"pctr NDCG@10 = {baseline_score:.8f}", flush=True)
 
     model_features = features
-    if compare_ensemble:
+    if ensemble_mode:
         model_features = [feature for feature in features if feature not in PAST_IMPRESSION_FEATURES]
     train_pool = training_pool(train, model_features, threads)
     validation_pool = prediction_pool(validation, model_features, threads)
@@ -273,15 +280,16 @@ def compare_models(
             ("CatBoostRegressor", CatBoostRegressor, "RMSE"),
             ("LambdaMart", CatBoostRanker, _LAMBDAMART_LOSS),
         ]
-    elif compare_ensemble:
+    elif ensemble_mode:
         models = [
             ("YetiRank44", CatBoostRanker, YETIRANK_LOSS),
-            ("CatBoostRegressor44", CatBoostRegressor, "RMSE"),
             ("YetiRank58", CatBoostRanker, YETIRANK_LOSS),
         ]
-        parameter_overrides = {
-            "CatBoostRegressor44": {"iterations": DEFAULT_ITERATIONS, "learning_rate": DEFAULT_LEARNING_RATE},
-        }
+        if compare_ensemble:
+            models.insert(1, ("CatBoostRegressor44", CatBoostRegressor, "RMSE"))
+            parameter_overrides = {
+                "CatBoostRegressor44": {"iterations": DEFAULT_ITERATIONS, "learning_rate": DEFAULT_LEARNING_RATE},
+            }
     else:
         models = [("CatBoostRanker", CatBoostRanker, YETIRANK_LOSS)]
         if context is None and text is None:
@@ -289,7 +297,7 @@ def compare_models(
     learning_curve = {}
     member_predictions = {}
     for name, model_class, loss in models:
-        if compare_ensemble and name == "YetiRank58":
+        if ensemble_mode and name == "YetiRank58":
             del train_pool, validation_pool, model
             model_features = features
             train_pool = training_pool(train, model_features, threads)
@@ -303,11 +311,11 @@ def compare_models(
         scores = model.predict(validation_pool, thread_count=threads)
         results[name] = {
             "loss_function": loss,
-            **({"parameters": model_params} if tune_catboost or compare_ensemble else {}),
-            **({"features": model_features} if compare_ensemble else {}),
+            **({"parameters": model_params} if tune_catboost or ensemble_mode else {}),
+            **({"features": model_features} if ensemble_mode else {}),
             **_evaluate_predictions(name, candidates, scores, baseline),
         }
-        if compare_ensemble:
+        if ensemble_mode:
             member_predictions[name] = scores
         if checkpoints:
             curve = {}
@@ -325,27 +333,33 @@ def compare_models(
             learning_curve[name] = curve
 
     ensemble_metadata = {}
-    if compare_ensemble:
+    if ensemble_mode:
         normalized = {
             name: normalize_within_search(candidates["search_id"], scores)
             for name, scores in member_predictions.items()
         }
         best_member = max(member_predictions, key=lambda name: results[name]["ndcg_at_10"])
         best_member_score = results[best_member]["ndcg_at_10"]
-        for name, weights in ENSEMBLE_WEIGHTS.items():
+        weight_grid = ENSEMBLE_WEIGHTS if compare_ensemble else {SELECTED_ENSEMBLE_NAME: ENSEMBLE_WEIGHTS[SELECTED_ENSEMBLE_NAME]}
+        for name, weights in weight_grid.items():
             scores = blend_scores(normalized, weights)
             evaluation = _evaluate_predictions(name, candidates, scores, baseline)
             results[name] = {
                 "weights": weights, **evaluation,
                 "delta_vs_best_member": evaluation["ndcg_at_10"] - best_member_score,
             }
-        best_blend = max(ENSEMBLE_WEIGHTS, key=lambda name: results[name]["ndcg_at_10"])
+        best_blend = max(weight_grid, key=lambda name: results[name]["ndcg_at_10"])
         ensemble_metadata = {
             "ensemble_normalization": "within_search_zscore_ddof_0",
             "best_member": best_member,
             "best_ensemble": best_blend,
         }
         print(f"Best ensemble: {best_blend}", flush=True)
+        if ensemble_scores_output is not None:
+            scores = blend_scores(normalized, weight_grid[best_blend])
+            write_csv(candidates[CANDIDATE_KEYS].assign(score=scores), ensemble_scores_output)
+            ensemble_metadata["ensemble_scores_output"] = str(ensemble_scores_output)
+            print(f"Saved ensemble scores to {ensemble_scores_output}", flush=True)
 
     if compare_objectives:
         delta = results["LambdaMart"]["ndcg_at_10"] - results["YetiRank"]["ndcg_at_10"]
@@ -454,12 +468,16 @@ def main() -> None:
     comparison_group.add_argument(
         "--compare-ensemble", action="store_true", help="compare weighted blends of the selected 44- and 58-feature models"
     )
+    comparison_group.add_argument(
+        "--score-ensemble", action="store_true", help="score validation with the fixed equal-weight two-ranker blend"
+    )
     parser.add_argument("--without-history", action="store_true", help="exclude all viewing history features")
     parser.add_argument("--active-searches-only", action="store_true", help="train only on searches with at least one action")
     parser.add_argument("--search-context", action="store_true", help="add extended text and relative search context")
     parser.add_argument("--blink", action="store_true", help="add five frozen Blink multilingual embedding similarities")
     parser.add_argument("--past-impressions", action="store_true", help="add statistics from strictly earlier impressions")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--ensemble-scores-output", type=Path, help="write one ensemble score per validation candidate")
     args = parser.parse_args()
     if args.iterations < 1 or args.threads < 1:
         parser.error("--iterations and --threads must be positive")
@@ -493,6 +511,8 @@ def main() -> None:
         suffix += "-alternatives"
     if args.compare_ensemble:
         suffix += "-ensemble"
+    if args.score_ensemble:
+        suffix += "-fixed-ensemble"
     if args.checkpoints:
         suffix += f"-curve-{args.iterations}"
     if args.learning_rate != DEFAULT_LEARNING_RATE:
@@ -504,6 +524,8 @@ def main() -> None:
     output = args.output or default_output
     if output.exists():
         parser.error(f"{output} already exists. Pass a new --output path.")
+    if args.ensemble_scores_output is not None and args.ensemble_scores_output.resolve() == output.resolve():
+        parser.error("ensemble scores and report must use different paths")
 
     try:
         report = compare_models(
@@ -524,6 +546,8 @@ def main() -> None:
             learning_rate=args.learning_rate,
             past_impressions=args.past_impressions,
             compare_ensemble=args.compare_ensemble,
+            score_ensemble=args.score_ensemble,
+            ensemble_scores_output=args.ensemble_scores_output,
         )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)

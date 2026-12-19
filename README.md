@@ -169,6 +169,14 @@ python -m ranking.compare --search-context --pretrained --past-impressions --lea
 python -m ranking.compare --compare-ensemble --learning-rate 0.05 --iterations 250 --output artifacts/ensemble-day3.json
 ```
 
+Для дополнительного реранкинга сохраните прогноз выбранной смеси на всех кандидатах дня 3, а затем запустите квантизированный MiniLM. Первый запуск скачивает веса в `artifacts/pretrained-models/`, логиты сохраняются локально и повторно используются при совпадении ключей.
+
+```powershell
+python -m pip install onnxruntime==1.32.0
+python -m ranking.compare --score-ensemble --learning-rate 0.05 --iterations 250 --ensemble-scores-output artifacts/ensemble-fixed-day3-scores.csv --output artifacts/ensemble-fixed-day3.json
+python -m ranking.cross_encoder --scores artifacts/ensemble-fixed-day3-scores.csv --logits artifacts/crossencoder-top20-day3-logits.csv --output artifacts/crossencoder-day3.json
+```
+
 Для сравнения альтернативных моделей на двух расширенных наборах признаков используй LightGBM 4.7.0 и следующие запуски. Каждый обучает три модели на общей таблице признаков; контрольный YetiRank на каждой конфигурации уже измерен.
 
 ```powershell
