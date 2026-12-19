@@ -300,6 +300,16 @@ python -m ranking.score_test
 
 Скрипт переобучает выбранный YetiRank на всех днях 0–4 и сохраняет 979 632 скора для дней 8–12 в `artifacts/yetirank-test-scores.csv`. Для повторного запуска укажи новый путь через `--output`.
 
+Для расширенного ансамбля из пяти ранкеров используй отдельный рабочий каталог. Таблицы всех дней и индивидуальные прогнозы сохраняются локально, поэтому повторный запуск с тем же манифестом переиспользует завершённые этапы. Два YetiRank в режиме NDCG обучаются на CPU, остальные три модели — на GPU.
+
+```powershell
+python -m ranking.score_ensemble --work-dir artifacts/ensemble-submission-v2 --models QuerySoftMax58 QuerySoftMax67 PairLogit67
+python -m ranking.score_ensemble --work-dir artifacts/ensemble-submission-v2 --models YetiRank44 YetiRank58
+python -m ranking.score_ensemble --work-dir artifacts/ensemble-submission-v2 --assemble-output artifacts/ensemble-submission-v2/ensemble-test-scores.csv
+python -m ranking.submission --scores artifacts/ensemble-submission-v2/ensemble-test-scores.csv --output artifacts/ensemble-submission-v2/submission.csv
+python data/pack_submission.py artifacts/ensemble-submission-v2/submission.csv --candidates data/test.csv.gz --output artifacts/ensemble-submission-v2/submission-top10.txt
+```
+
 ## Сдача в Stepik
 
 ```bash
