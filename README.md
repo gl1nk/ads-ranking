@@ -216,6 +216,13 @@ python -m ranking.blend_saved --neighbor-scores artifacts/query-softmax-neighbor
 python -m ranking.cross_encoder --scores artifacts/yeti-querysoftmax-neighbors-blend-day3-scores.csv --reuse-logits artifacts/crossencoder-querysoftmax-top20-day3-logits.csv --logits artifacts/crossencoder-neighbors-top20-day3-logits.csv --output artifacts/crossencoder-neighbors-day3.json --weights 0.1
 ```
 
+Чтобы уточнить вес QuerySoftMax67 и отдельно сравнить малые веса MiniLM на лучшей смеси, запусти следующие команды. Веса прежнего ансамбля внутри его сохранённого скора фиксированы.
+
+```powershell
+python -m ranking.blend_saved --neighbor-scores artifacts/query-softmax-neighbors-day3-scores.csv --neighbor-weights 0.35 0.40 0.45 0.50 0.55 0.60 0.65 0.70 0.75
+python -m ranking.cross_encoder --scores artifacts/yeti-querysoftmax-neighbors-tuned-day3-scores.csv --reuse-logits artifacts/crossencoder-neighbors-top20-day3-logits.csv --logits artifacts/crossencoder-neighbors-tuned-top20-day3-logits.csv --output artifacts/crossencoder-neighbors-tuned-day3.json --weights 0 0.025 0.05 0.075 0.1
+```
+
 Для сравнения альтернативных моделей на двух расширенных наборах признаков используй LightGBM 4.7.0 и следующие запуски. Каждый обучает три модели на общей таблице признаков; контрольный YetiRank на каждой конфигурации уже измерен.
 
 ```powershell

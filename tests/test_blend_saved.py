@@ -35,3 +35,11 @@ class SavedNeighborBlendTest(unittest.TestCase):
             saved = pd.read_csv(output)
             pd.testing.assert_frame_equal(saved[["search_id", "item_id"]], keys)
             self.assertEqual(ndcg_at_10_by_search(data.assign(score=saved["score"])).mean(), best["ndcg_at_10"])
+            tuned = compare_neighbor_blends(
+                train, yeti, previous, neighbors, Path(directory) / "tuned.csv", neighbor_weights=(0.35, 0.5, 0.75),
+            )
+            self.assertEqual(list(tuned["results"]), ["add_neighbors_0.35", "add_neighbors_0.5", "add_neighbors_0.75"])
+            self.assertEqual(tuned["results"]["add_neighbors_0.5"], report["results"]["add_neighbors_50"])
+            for invalid in [(0.0,), (1.0,), (0.5, 0.5), (float("nan"),), ()]:
+                with self.subTest(weights=invalid), self.assertRaises(ValueError):
+                    compare_neighbor_blends(train, yeti, previous, neighbors, output, neighbor_weights=invalid)

@@ -57,7 +57,19 @@ def compare_saved_blends(train_path: Path, base_path: Path, alternative_path: Pa
 
 def compare_neighbor_blends(
     train_path: Path, yeti_path: Path, previous_path: Path, neighbor_path: Path, scores_output: Path,
+    *, neighbor_weights: tuple[float, ...] | None = None,
 ) -> dict:
+    configurations = NEIGHBOR_BLEND_WEIGHTS
+    if neighbor_weights is not None:
+        if (
+            not neighbor_weights or not all(0 < weight < 1 for weight in neighbor_weights)
+            or len(set(neighbor_weights)) != len(neighbor_weights)
+        ):
+            raise ValueError("neighbor weights must be distinct values strictly between zero and one")
+        configurations = {
+            f"add_neighbors_{weight}": {"PreviousBlend": 1 - weight, "QuerySoftMax67": weight}
+            for weight in neighbor_weights
+        }
     _, day = DEVELOPMENT_SPLIT
     candidates = load_labeled_days(train_path, (day,), {"pctr": "float64"})
     predictions = {
@@ -78,7 +90,7 @@ def compare_neighbor_blends(
         normalized[name] = normalize_within_search(candidates["search_id"], scores)
         print(f"{name} NDCG@10 = {individual[name]:.8f}", flush=True)
     results = {}
-    for name, weights in NEIGHBOR_BLEND_WEIGHTS.items():
+    for name, weights in configurations.items():
         scores = blend_scores(normalized, weights)
         per_search = ndcg_at_10_by_search(candidates.assign(score=scores))
         if not per_search.index.equals(baseline.index):
@@ -104,17 +116,26 @@ def main() -> None:
     parser.add_argument("--base", type=Path, default=Path("artifacts/ensemble-fixed-day3-scores.csv"))
     parser.add_argument("--alternatives", type=Path, default=Path("artifacts/query-softmax-gpu-day3-scores.csv"))
     parser.add_argument("--neighbor-scores", type=Path, help="compare QuerySoftMax67 replacement and additions to the previous blend")
+    parser.add_argument("--neighbor-weights", type=float, nargs="+", help="compare only these QuerySoftMax67 weights against the previous blend")
     parser.add_argument("--previous-blend", type=Path, default=Path("artifacts/yeti-querysoftmax-blend-day3-scores.csv"))
     parser.add_argument("--scores-output", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    prefix = "yeti-querysoftmax-neighbors-blend" if args.neighbor_scores else "yeti-querysoftmax-blend"
+    if args.neighbor_weights is not None and args.neighbor_scores is None:
+        parser.error("--neighbor-weights requires --neighbor-scores")
+    if args.neighbor_weights is not None:
+        prefix = "yeti-querysoftmax-neighbors-tuned"
+    else:
+        prefix = "yeti-querysoftmax-neighbors-blend" if args.neighbor_scores else "yeti-querysoftmax-blend"
     args.scores_output = args.scores_output or Path(f"artifacts/{prefix}-day3-scores.csv")
     args.output = args.output or Path(f"artifacts/{prefix}-day3.json")
     if args.output.exists() or args.scores_output.exists() or args.output.resolve() == args.scores_output.resolve():
         parser.error("report and scores require distinct new paths")
     if args.neighbor_scores:
-        report = compare_neighbor_blends(args.train, args.base, args.previous_blend, args.neighbor_scores, args.scores_output)
+        report = compare_neighbor_blends(
+            args.train, args.base, args.previous_blend, args.neighbor_scores, args.scores_output,
+            neighbor_weights=tuple(args.neighbor_weights) if args.neighbor_weights is not None else None,
+        )
     else:
         report = compare_saved_blends(args.train, args.base, args.alternatives, args.scores_output)
     args.output.parent.mkdir(parents=True, exist_ok=True)
