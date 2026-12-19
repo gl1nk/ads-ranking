@@ -250,6 +250,12 @@ python -m ranking.compare --search-context --pretrained --past-impressions --nei
 python -m ranking.blend_saved --previous-blend artifacts/yeti-querysoftmax-neighbors-500-blend-day3-scores.csv --neighbor-scores artifacts/pairlogit-neighbors-500-day3-scores.csv --neighbor-score-column PairLogit --neighbor-score-name PairLogit67 --neighbor-weights 0.10 0.25 0.50 --scores-output artifacts/pairlogit-current-blend-day3-scores.csv --output artifacts/pairlogit-current-blend-day3.json
 ```
 
+Чтобы уточнить вес PairLogit по сохранённым прогнозам, используй тот же исходный ансамбль и более мелкую сетку весов.
+
+```powershell
+python -m ranking.blend_saved --previous-blend artifacts/yeti-querysoftmax-neighbors-500-blend-day3-scores.csv --neighbor-scores artifacts/pairlogit-neighbors-500-day3-scores.csv --neighbor-score-column PairLogit --neighbor-score-name PairLogit67 --neighbor-weights 0.15 0.20 0.225 0.25 0.275 0.30 0.35 --scores-output artifacts/pairlogit-weight-tuned-day3-scores.csv --output artifacts/pairlogit-weight-tuned-day3.json
+```
+
 Для сравнения альтернативных моделей на двух расширенных наборах признаков используй LightGBM 4.7.0 и следующие запуски. Каждый обучает три модели на общей таблице признаков; контрольный YetiRank на каждой конфигурации уже измерен.
 
 ```powershell
