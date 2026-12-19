@@ -130,6 +130,51 @@ def compare_neighbor_blends(
     }
 
 
+def compare_checkpoint_blends(
+    train_path: Path, previous_path: Path, checkpoint_path: Path, weight: float, scores_output: Path,
+) -> dict:
+    if not 0 < weight < 1:
+        raise ValueError("checkpoint weight must be strictly between zero and one")
+    _, day = DEVELOPMENT_SPLIT
+    candidates = load_labeled_days(train_path, (day,), {"pctr": "float64"})
+    base = read_candidate_scores(previous_path, candidates, ["score"])["score"].to_numpy()
+    baseline = ndcg_at_10_by_search(candidates.assign(score=base))
+    if baseline.empty:
+        raise ValueError("no validation searches have a positive target")
+    columns = [column for column in pd.read_csv(checkpoint_path, nrows=0).columns if column not in CANDIDATE_KEYS]
+    if not columns:
+        raise ValueError("checkpoint score table must contain at least one score column")
+    checkpoint_scores = read_candidate_scores(checkpoint_path, candidates, columns)
+    base_normalized = normalize_within_search(candidates["search_id"], base)
+    results = {}
+    best_scores = None
+    best_ndcg = -1.0
+    for column in columns:
+        scores = checkpoint_scores[column].to_numpy()
+        individual = ndcg_at_10_by_search(candidates.assign(score=scores))
+        normalized = normalize_within_search(candidates["search_id"], scores)
+        combined = blend_scores({"base": base_normalized, "checkpoint": normalized}, {"base": 1 - weight, "checkpoint": weight})
+        per_search = ndcg_at_10_by_search(candidates.assign(score=combined))
+        if not individual.index.equals(baseline.index) or not per_search.index.equals(baseline.index):
+            raise ValueError("checkpoint and blend must evaluate the same positive searches")
+        score = float(per_search.mean())
+        delta = score - float(baseline.mean())
+        results[column] = {"individual_ndcg_at_10": float(individual.mean()), "ndcg_at_10": score, "delta_vs_previous_blend": delta}
+        print(f"{column}: individual {individual.mean():.8f}, blend {score:.8f} ({delta:+.8f})", flush=True)
+        if score > best_ndcg:
+            best_ndcg = score
+            best_scores = combined
+    best = max(results, key=lambda name: results[name]["ndcg_at_10"])
+    write_csv(candidates[CANDIDATE_KEYS].assign(score=best_scores), scores_output)
+    return {
+        "validation_day": day, "candidates": len(candidates), "evaluated_searches": len(baseline),
+        "previous_blend_scores": str(previous_path), "checkpoint_scores": str(checkpoint_path),
+        "base_ensemble_ndcg_at_10": float(baseline.mean()), "checkpoint_weight": weight,
+        "normalization": "within_search_zscore_ddof_0", "results": results, "best_checkpoint": best,
+        "best_scores_output": str(scores_output),
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Compare cached YetiRank and QuerySoftMax blends without retraining.")
     parser.add_argument("--train", type=Path, default=Path("data/train.csv.gz"))
@@ -139,17 +184,25 @@ def main() -> None:
     parser.add_argument("--neighbor-score-column", help="column with the selected predictions in a score table")
     parser.add_argument("--neighbor-score-name", default="QuerySoftMax67", help="name of the added model in the blend report")
     parser.add_argument("--neighbor-weights", type=float, nargs="+", help="compare only these QuerySoftMax67 weights against the previous blend")
+    parser.add_argument("--checkpoint-scores", type=Path, help="compare each saved checkpoint in the previous ensemble at one fixed weight")
+    parser.add_argument("--checkpoint-weight", type=float)
     parser.add_argument("--previous-blend", type=Path, default=Path("artifacts/yeti-querysoftmax-blend-day3-scores.csv"))
     parser.add_argument("--scores-output", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if (args.checkpoint_scores is None) != (args.checkpoint_weight is None):
+        parser.error("--checkpoint-scores and --checkpoint-weight must be used together")
+    if args.checkpoint_scores is not None and args.neighbor_scores is not None:
+        parser.error("choose either --checkpoint-scores or --neighbor-scores")
     if args.neighbor_weights is not None and args.neighbor_scores is None:
         parser.error("--neighbor-weights requires --neighbor-scores")
     if args.neighbor_score_column is not None and args.neighbor_scores is None:
         parser.error("--neighbor-score-column requires --neighbor-scores")
     if args.neighbor_score_name != "QuerySoftMax67" and args.neighbor_scores is None:
         parser.error("--neighbor-score-name requires --neighbor-scores")
-    if args.neighbor_weights is not None:
+    if args.checkpoint_scores is not None:
+        prefix = "checkpoint-blend"
+    elif args.neighbor_weights is not None:
         prefix = "yeti-querysoftmax-neighbors-tuned"
     else:
         prefix = "yeti-querysoftmax-neighbors-blend" if args.neighbor_scores else "yeti-querysoftmax-blend"
@@ -157,7 +210,9 @@ def main() -> None:
     args.output = args.output or Path(f"artifacts/{prefix}-day3.json")
     if args.output.exists() or args.scores_output.exists() or args.output.resolve() == args.scores_output.resolve():
         parser.error("report and scores require distinct new paths")
-    if args.neighbor_scores:
+    if args.checkpoint_scores is not None:
+        report = compare_checkpoint_blends(args.train, args.previous_blend, args.checkpoint_scores, args.checkpoint_weight, args.scores_output)
+    elif args.neighbor_scores:
         report = compare_neighbor_blends(
             args.train, args.base, args.previous_blend, args.neighbor_scores, args.scores_output,
             neighbor_weights=tuple(args.neighbor_weights) if args.neighbor_weights is not None else None,

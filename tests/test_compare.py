@@ -28,6 +28,7 @@ class CompareCheckpointTest(unittest.TestCase):
             train = Path(directory) / "train.csv"
             full = Path(directory) / "full.csv"
             best = Path(directory) / "best.csv"
+            checkpoints = Path(directory) / "checkpoints.csv"
             self.data.to_csv(train, index=False)
             with patch("ranking.compare.CatBoostRanker") as ranker:
                 ranker.return_value.predict.side_effect = lambda pool, *, ntree_end=0, thread_count: (
@@ -36,6 +37,7 @@ class CompareCheckpointTest(unittest.TestCase):
                 report = compare_models(
                     train, 3, 1, without_history=True, query_softmax=True, checkpoints=(1, 2, 3),
                     model_scores_output=full, best_checkpoint_scores_output=best,
+                    checkpoint_scores_output=checkpoints,
                 )
             self.assertEqual(report["best_checkpoint"], 2)
             self.assertEqual(report["best_checkpoint_ndcg_at_10"], 1.0)
@@ -43,6 +45,11 @@ class CompareCheckpointTest(unittest.TestCase):
             self.assertEqual(pd.read_csv(best)["QuerySoftMax"].tolist(), [1.0, 0.0])
             self.assertEqual(pd.read_csv(full)["QuerySoftMax"].tolist(), [0.0, 1.0])
             self.assertEqual(report["best_checkpoint_scores_output"], str(best))
+            checkpoint_scores = pd.read_csv(checkpoints)
+            self.assertEqual(checkpoint_scores["QuerySoftMax-1"].tolist(), [0., 1.])
+            self.assertEqual(checkpoint_scores["QuerySoftMax-2"].tolist(), [1., 0.])
+            self.assertEqual(checkpoint_scores["QuerySoftMax-3"].tolist(), [0., 1.])
+            self.assertEqual(report["checkpoint_scores_output"], str(checkpoints))
 
     def test_gpu_tuning_shares_pools_and_records_both_parameter_sets(self):
         with TemporaryDirectory() as directory:

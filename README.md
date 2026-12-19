@@ -256,6 +256,13 @@ python -m ranking.blend_saved --previous-blend artifacts/yeti-querysoftmax-neigh
 python -m ranking.blend_saved --previous-blend artifacts/yeti-querysoftmax-neighbors-500-blend-day3-scores.csv --neighbor-scores artifacts/pairlogit-neighbors-500-day3-scores.csv --neighbor-score-column PairLogit --neighbor-score-name PairLogit67 --neighbor-weights 0.15 0.20 0.225 0.25 0.275 0.30 0.35 --scores-output artifacts/pairlogit-weight-tuned-day3-scores.csv --output artifacts/pairlogit-weight-tuned-day3.json
 ```
 
+Чтобы проверить число деревьев PairLogit, сохрани все шесть срезов одной модели и оцени каждый в прежнем ансамбле при весе 0.275.
+
+```powershell
+python -m ranking.compare --search-context --pretrained --past-impressions --neighbors --pair-logit --task-type GPU --learning-rate 0.05 --iterations 1000 --checkpoints 250 350 500 650 750 1000 --checkpoint-scores-output artifacts/pairlogit-neighbors-checkpoints-day3-scores.csv --output artifacts/pairlogit-neighbors-curve-day3.json
+python -m ranking.blend_saved --previous-blend artifacts/yeti-querysoftmax-neighbors-500-blend-day3-scores.csv --checkpoint-scores artifacts/pairlogit-neighbors-checkpoints-day3-scores.csv --checkpoint-weight 0.275 --scores-output artifacts/pairlogit-checkpoint-blend-day3-scores.csv --output artifacts/pairlogit-checkpoint-blend-day3.json
+```
+
 Для сравнения альтернативных моделей на двух расширенных наборах признаков используй LightGBM 4.7.0 и следующие запуски. Каждый обучает три модели на общей таблице признаков; контрольный YetiRank на каждой конфигурации уже измерен.
 
 ```powershell

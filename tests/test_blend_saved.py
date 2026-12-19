@@ -4,7 +4,7 @@ import unittest
 
 import pandas as pd
 
-from ranking.blend_saved import NEIGHBOR_BLEND_WEIGHTS, compare_neighbor_blends
+from ranking.blend_saved import NEIGHBOR_BLEND_WEIGHTS, compare_checkpoint_blends, compare_neighbor_blends
 from ranking.metrics import ndcg_at_10_by_search
 
 
@@ -54,6 +54,13 @@ class SavedNeighborBlendTest(unittest.TestCase):
             )
             self.assertEqual(pair["results"]["add_neighbors_0.5"]["weights"], {"PreviousBlend": 0.5, "PairLogit67": 0.5})
             self.assertEqual(pair["individual_ndcg_at_10"]["PairLogit67"], 1.0)
+            keys.assign(**{"PairLogit-250": [0., 3., 1., 1., 0.], "PairLogit-500": [3., 0., 1., 1., 0.]}).to_csv(neighbors, index=False)
+            checkpoint_output = Path(directory) / "checkpoint-blend.csv"
+            checkpoint_report = compare_checkpoint_blends(train, previous, neighbors, 0.5, checkpoint_output)
+            self.assertEqual(checkpoint_report["best_checkpoint"], "PairLogit-500")
+            self.assertEqual(checkpoint_report["results"]["PairLogit-500"]["ndcg_at_10"], pair["results"]["add_neighbors_0.5"]["ndcg_at_10"])
+            saved_checkpoint = pd.read_csv(checkpoint_output)
+            self.assertEqual(ndcg_at_10_by_search(data.assign(score=saved_checkpoint["score"])).mean(), checkpoint_report["results"]["PairLogit-500"]["ndcg_at_10"])
             for invalid in [(0.0,), (1.0,), (0.5, 0.5), (float("nan"),), ()]:
                 with self.subTest(weights=invalid), self.assertRaises(ValueError):
                     compare_neighbor_blends(train, yeti, previous, neighbors, output, neighbor_weights=invalid)
