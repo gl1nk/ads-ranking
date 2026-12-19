@@ -65,3 +65,20 @@ class CompareCheckpointTest(unittest.TestCase):
                 self.assertEqual(report["results"][name]["parameters"], {k: v for k, v in params.items() if k not in {"loss_function", "verbose"}})
             self.assertEqual(pd.read_csv(scores)["QuerySoftMax-depth8"].tolist(), [1., 0.])
             self.assertEqual(pd.read_csv(scores)["QuerySoftMax-rate0025"].tolist(), [0., 1.])
+
+    def test_pair_logit_gpu_uses_same_ranker_parameters_and_exports_scores(self):
+        with TemporaryDirectory() as directory:
+            train = Path(directory) / "train.csv"
+            scores = Path(directory) / "pairlogit.csv"
+            self.data.to_csv(train, index=False)
+            with patch("ranking.compare.CatBoostRanker") as ranker:
+                ranker.return_value.predict.return_value = np.array([1., 0.])
+                report = compare_models(
+                    train, 500, 1, without_history=True, pair_logit=True,
+                    learning_rate=0.05, task_type="GPU", model_scores_output=scores,
+                )
+                params = ranker.call_args.kwargs
+                self.assertEqual(params["loss_function"], "PairLogit")
+                self.assertEqual((params["depth"], params["learning_rate"], params["iterations"], params["task_type"]), (6, 0.05, 500, "GPU"))
+            self.assertEqual(report["results"]["PairLogit"]["ndcg_at_10"], 1.0)
+            self.assertEqual(pd.read_csv(scores)["PairLogit"].tolist(), [1., 0.])

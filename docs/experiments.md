@@ -358,6 +358,27 @@ NDCG@10 после MiniLM составил 0.29974702 (−0.00005259 к ново
 
 Все 70 тестов прошли; повторная оценка сохранённых скоров двух моделей и ансамбля точно воспроизвела NDCG из отчётов. День 4 и закрытый тест пока не оценены.
 
+### PairLogit на GPU и расширение ансамбля
+
+Запуск `python -m ranking.compare --search-context --pretrained --past-impressions --neighbors --pair-logit --task-type GPU --learning-rate 0.05 --iterations 500 --model-scores-output artifacts/pairlogit-neighbors-500-day3-scores.csv --output artifacts/pairlogit-neighbors-500-day3.json` проверил попарную логистическую функцию потерь CatBoost. Пары формируются автоматически внутри поисковой выдачи на основе меток. Короткая проверка на синтетических выдачах предварительно подтвердила возможность обучения этой цели на RTX 4050. [Документация CatBoost](https://catboost.ai/docs/en/concepts/loss-functions-ranking#pairlogit).
+
+В основном запуске совпали все 67 признаков, настройки глубины 6, скорости 0.05, 500 деревьев, seed 42, GPU и разбиение 0–1 → 3. Построение деревьев PairLogit заняло 32.1 секунды (QuerySoftMax с теми же параметрами — около 3 минут 2 секунд).
+
+| Цель ранжирования | NDCG@10 | Прирост к `pctr` |
+|---|---:|---:|
+| QuerySoftMax | **0.30011262** | +0.03805191 |
+| PairLogit | 0.29739918 | +0.03533847 |
+
+PairLogit уступил QuerySoftMax на −0.00271344. Затем проверили PairLogit как дополнительный сигнал поверх действующего ансамбля с NDCG 0.30029765. Команда `python -m ranking.blend_saved --previous-blend artifacts/yeti-querysoftmax-neighbors-500-blend-day3-scores.csv --neighbor-scores artifacts/pairlogit-neighbors-500-day3-scores.csv --neighbor-score-column PairLogit --neighbor-score-name PairLogit67 --neighbor-weights 0.10 0.25 0.50 --scores-output artifacts/pairlogit-current-blend-day3-scores.csv --output artifacts/pairlogit-current-blend-day3.json` стандартизировала оба сигнала по выдачам и сравнила три веса нового участника.
+
+| Вес PairLogit в новой смеси | NDCG@10 | Прирост к действующему ансамблю |
+|---:|---:|---:|
+| 0.10 | 0.30025369 | −0.00004397 |
+| 0.25 | **0.30151175** | +0.00121410 |
+| 0.50 | 0.30054000 | +0.00024234 |
+
+Сохраняем 75% прежнего ансамбля и 25% стандартизованного PairLogit67 как новый локальный максимум. Все 71 тест прошёл, оценка из сохранённых скоров одиночной модели и новой смеси точно воспроизвела NDCG на 628 634 кандидатах и 5 938 выдачах. День 4 и закрытый тест пока не оценены.
+
 ## Проверка данных
 
 Проверены все 3 241 272 строки из `train.csv.gz` и 979 632 строки из `test.csv.gz`. В каждом файле пары `search_id,item_id` уникальны, идентификаторы заполнены, а значения `pctr` конечны. Ни одна выдача не занимает несколько дней и ни один `search_id` не встречается в обоих наборах. В обоих наборах медианный размер выдачи равен 35, диапазон от 1 до 100 объявлений.

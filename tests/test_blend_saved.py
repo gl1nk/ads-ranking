@@ -47,6 +47,13 @@ class SavedNeighborBlendTest(unittest.TestCase):
             )
             self.assertEqual(selected["neighbor_score_column"], "QuerySoftMax-depth8")
             self.assertEqual(selected["results"]["add_neighbors_0.5"], tuned["results"]["add_neighbors_0.5"])
+            keys.assign(PairLogit=[3., 0., 1., 1., 0.]).to_csv(neighbors, index=False)
+            pair = compare_neighbor_blends(
+                train, yeti, previous, neighbors, Path(directory) / "pair.csv", neighbor_weights=(0.5,),
+                neighbor_score_column="PairLogit", neighbor_score_name="PairLogit67",
+            )
+            self.assertEqual(pair["results"]["add_neighbors_0.5"]["weights"], {"PreviousBlend": 0.5, "PairLogit67": 0.5})
+            self.assertEqual(pair["individual_ndcg_at_10"]["PairLogit67"], 1.0)
             for invalid in [(0.0,), (1.0,), (0.5, 0.5), (float("nan"),), ()]:
                 with self.subTest(weights=invalid), self.assertRaises(ValueError):
                     compare_neighbor_blends(train, yeti, previous, neighbors, output, neighbor_weights=invalid)
