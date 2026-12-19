@@ -10,7 +10,7 @@ YETIRANK_LOSS = "YetiRank:mode=NDCG;top=10;dcg_type=Base;dcg_denominator=LogPosi
 
 
 def catboost_parameters(
-    iterations: int, threads: int, *, learning_rate: float = DEFAULT_LEARNING_RATE,
+    iterations: int, threads: int, *, learning_rate: float = DEFAULT_LEARNING_RATE, task_type: str = "CPU",
 ) -> dict:
     return {
         "iterations": iterations,
@@ -19,9 +19,10 @@ def catboost_parameters(
         "one_hot_max_size": 10,
         "random_seed": 42,
         "thread_count": threads,
-        "task_type": "CPU",
+        "task_type": task_type,
         "boosting_type": "Plain",
         "allow_writing_files": False,
+        **({"devices": "0", "border_count": 254} if task_type == "GPU" else {}),
     }
 
 

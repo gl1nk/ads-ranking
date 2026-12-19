@@ -177,6 +177,12 @@ python -m ranking.compare --score-ensemble --learning-rate 0.05 --iterations 250
 python -m ranking.cross_encoder --scores artifacts/ensemble-fixed-day3-scores.csv --logits artifacts/crossencoder-top20-day3-logits.csv --output artifacts/crossencoder-day3.json
 ```
 
+Для сравнения QuerySoftMax на 44 и 58 признаках с прежним бюджетом деревьев используй следующий режим на GPU. Скрипт также сохраняет индивидуальные скоры моделей. При отсутствии подходящей видеокарты доступен `--task-type CPU`, но обучение будет дольше.
+
+```powershell
+python -m ranking.compare --compare-query-softmax --learning-rate 0.05 --iterations 250 --task-type GPU --model-scores-output artifacts/query-softmax-gpu-day3-scores.csv --output artifacts/query-softmax-gpu-day3.json
+```
+
 Для сравнения альтернативных моделей на двух расширенных наборах признаков используй LightGBM 4.7.0 и следующие запуски. Каждый обучает три модели на общей таблице признаков; контрольный YetiRank на каждой конфигурации уже измерен.
 
 ```powershell
