@@ -74,6 +74,7 @@ def compare_models(
     without_view_recency: bool = False,
     expected_pctr: bool = False,
     neighbors: bool = False,
+    best_checkpoint_scores_output: Path | None = None,
 ) -> dict:
     ensemble_mode = compare_ensemble or score_ensemble
     paired_feature_mode = ensemble_mode or compare_query_softmax
@@ -83,6 +84,11 @@ def compare_models(
         raise ValueError("ensemble scores require an ensemble mode and a new output path")
     if model_scores_output is not None and (not (compare_query_softmax or query_softmax) or model_scores_output.exists()):
         raise ValueError("model scores require a QuerySoftMax mode and a new output path")
+    if best_checkpoint_scores_output is not None:
+        if not query_softmax or not checkpoints or best_checkpoint_scores_output.exists():
+            raise ValueError("best checkpoint scores require --query-softmax, --checkpoints, and a new output path")
+        if model_scores_output is not None and best_checkpoint_scores_output.resolve() == model_scores_output.resolve():
+            raise ValueError("best checkpoint and full model scores require distinct paths")
     if not np.isfinite(learning_rate) or learning_rate <= 0:
         raise ValueError("learning rate must be finite and positive")
     if checkpoints != tuple(sorted(set(checkpoints))) or any(
@@ -342,6 +348,7 @@ def compare_models(
         if context is None and text is None:
             models.insert(0, ("CatBoostRegressor", CatBoostRegressor, "RMSE"))
     learning_curve = {}
+    best_checkpoint_metadata = {}
     member_predictions = {}
     for name, model_class, loss in models:
         if paired_feature_mode and name in ("YetiRank58", "QuerySoftMax58"):
@@ -378,6 +385,15 @@ def compare_models(
                         f"{name} @ {checkpoint}", candidates, scores, baseline
                     )
             learning_curve[name] = curve
+            if best_checkpoint_scores_output is not None:
+                best = max(checkpoints, key=lambda count: curve[str(count)]["ndcg_at_10"])
+                best_scores = model.predict(validation_pool, ntree_end=best, thread_count=threads)
+                write_csv(candidates[CANDIDATE_KEYS].assign(**{name: best_scores}), best_checkpoint_scores_output)
+                best_checkpoint_metadata = {
+                    "best_checkpoint": best,
+                    "best_checkpoint_ndcg_at_10": curve[str(best)]["ndcg_at_10"],
+                    "best_checkpoint_scores_output": str(best_checkpoint_scores_output),
+                }
 
     ensemble_metadata = {}
     if model_scores_output is not None:
@@ -474,6 +490,7 @@ def compare_models(
         "categorical_features": CATEGORICAL_FEATURES,
         "common_parameters": params,
         **({"learning_curve": learning_curve} if checkpoints else {}),
+        **best_checkpoint_metadata,
         **library_metadata,
         **semantic_metadata,
         **pretrained_metadata,
@@ -540,6 +557,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path)
     parser.add_argument("--ensemble-scores-output", type=Path, help="write one ensemble score per validation candidate")
     parser.add_argument("--model-scores-output", type=Path, help="write each QuerySoftMax model's validation scores")
+    parser.add_argument("--best-checkpoint-scores-output", type=Path, help="write the highest-NDCG QuerySoftMax checkpoint's validation scores")
     args = parser.parse_args()
     if args.iterations < 1 or args.threads < 1:
         parser.error("--iterations and --threads must be positive")
@@ -602,6 +620,8 @@ def main() -> None:
         parser.error("ensemble scores and report must use different paths")
     if args.model_scores_output is not None and args.model_scores_output.resolve() == output.resolve():
         parser.error("model scores and report must use different paths")
+    if args.best_checkpoint_scores_output is not None and args.best_checkpoint_scores_output.resolve() == output.resolve():
+        parser.error("best checkpoint scores and report must use different paths")
 
     try:
         report = compare_models(
@@ -631,6 +651,7 @@ def main() -> None:
             without_view_recency=args.without_view_recency,
             expected_pctr=args.expected_pctr,
             neighbors=args.neighbors,
+            best_checkpoint_scores_output=args.best_checkpoint_scores_output,
         )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)

@@ -230,6 +230,12 @@ python -m ranking.compare --search-context --pretrained --past-impressions --nei
 python -m ranking.blend_saved --neighbor-scores artifacts/query-softmax-neighbors-500-day3-scores.csv --neighbor-weights 0.55 --scores-output artifacts/yeti-querysoftmax-neighbors-500-blend-day3-scores.csv --output artifacts/yeti-querysoftmax-neighbors-500-blend-day3.json
 ```
 
+Чтобы проверить более длинное обучение, сохрани прогнозы полной модели и лучшего указанного среза в отдельных файлах.
+
+```powershell
+python -m ranking.compare --search-context --pretrained --past-impressions --neighbors --query-softmax --task-type GPU --learning-rate 0.05 --iterations 1000 --checkpoints 500 600 700 800 900 1000 --model-scores-output artifacts/query-softmax-neighbors-1000-day3-scores.csv --best-checkpoint-scores-output artifacts/query-softmax-neighbors-1000-best-day3-scores.csv --output artifacts/query-softmax-neighbors-1000-curve-day3.json
+```
+
 Для сравнения альтернативных моделей на двух расширенных наборах признаков используй LightGBM 4.7.0 и следующие запуски. Каждый обучает три модели на общей таблице признаков; контрольный YetiRank на каждой конфигурации уже измерен.
 
 ```powershell
