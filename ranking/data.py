@@ -95,3 +95,29 @@ def write_csv(data: pd.DataFrame, output: Path) -> None:
     except BaseException:
         output.unlink(missing_ok=True)
         raise
+
+
+def read_score_table(path: Path, columns: list[str]) -> pd.DataFrame:
+    """Read exact score columns with unique, nonempty candidate keys."""
+    scores = pd.read_csv(
+        path, dtype={key: "string" for key in CANDIDATE_KEYS}, keep_default_na=False,
+        converters={column: lambda value: float(value) if value else float("nan") for column in columns},
+    )
+    if list(scores.columns) != [*CANDIDATE_KEYS, *columns]:
+        raise ValueError(f"{path} must contain exactly the expected candidate keys and score columns")
+    if scores[CANDIDATE_KEYS].eq("").any().any() or scores.duplicated(CANDIDATE_KEYS).any():
+        raise ValueError(f"{path} contains missing or duplicate keys")
+    return scores
+
+
+def read_candidate_scores(path: Path, candidates: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
+    """Align cached scores to complete candidate keys and their original row order."""
+    scores = read_score_table(path, columns)
+    if len(scores) != len(candidates):
+        raise ValueError(f"{path} must contain exactly the expected candidate pairs")
+    ordered = candidates[CANDIDATE_KEYS].merge(
+        scores, on=CANDIDATE_KEYS, how="left", sort=False, validate="one_to_one", indicator=True,
+    )
+    if not ordered["_merge"].eq("both").all():
+        raise ValueError(f"{path} candidate keys do not match")
+    return ordered[columns].set_axis(candidates.index)

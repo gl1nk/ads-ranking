@@ -5,7 +5,8 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import pandas as pd
 
-from ranking.cross_encoder import _read_matching_scores, clean_text, rank_candidates, rerank_shortlist, shortlist_logits
+from ranking.cross_encoder import clean_text, rank_candidates, rerank_shortlist, reuse_cached_logits, shortlist_logits
+from ranking.data import read_candidate_scores
 
 
 class ExampleCrossEncoder:
@@ -52,9 +53,31 @@ class CrossEncoderTest(unittest.TestCase):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "logits.csv"
             path.write_text("search_id,item_id,logit\nb,x,\na,x,0.125\n", encoding="utf-8")
-            aligned = _read_matching_scores(path, candidates, "logit")
+            aligned = read_candidate_scores(path, candidates, ["logit"])["logit"]
             self.assertEqual(aligned.loc[5], 0.125)
             self.assertTrue(pd.isna(aligned.loc[1]))
             path.write_text("search_id,item_id,logit\nb,x,\na,z,0.125\n", encoding="utf-8")
             with self.assertRaises(ValueError):
-                _read_matching_scores(path, candidates, "logit")
+                read_candidate_scores(path, candidates, ["logit"])
+
+    def test_multiple_cached_model_scores_keep_key_order(self):
+        candidates = self.data.iloc[:2]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "scores.csv"
+            path.write_text("search_id,item_id,model1,model2\nb,x,2,20\na,x,1,10\n", encoding="utf-8")
+            aligned = read_candidate_scores(path, candidates, ["model1", "model2"])
+            self.assertEqual(aligned.index.tolist(), [5, 1])
+            self.assertEqual(aligned["model1"].tolist(), [1.0, 2.0])
+            self.assertEqual(aligned["model2"].tolist(), [10.0, 20.0])
+
+    def test_partial_logit_cache_identifies_new_candidates(self):
+        candidates = self.data.iloc[:2]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "old-shortlist.csv"
+            path.write_text("search_id,item_id,logit\na,z,0.5\na,x,0.125\n", encoding="utf-8")
+            logits, cached = reuse_cached_logits(candidates, path)
+            self.assertEqual(cached.tolist(), [True, False])
+            self.assertEqual(logits[0], 0.125)
+            self.assertTrue(np.isnan(logits[1]))
+            logits[~cached] = 0.75
+            np.testing.assert_array_equal(logits, [0.125, 0.75])

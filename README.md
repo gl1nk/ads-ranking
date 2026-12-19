@@ -183,6 +183,13 @@ python -m ranking.cross_encoder --scores artifacts/ensemble-fixed-day3-scores.cs
 python -m ranking.compare --compare-query-softmax --learning-rate 0.05 --iterations 250 --task-type GPU --model-scores-output artifacts/query-softmax-gpu-day3-scores.csv --output artifacts/query-softmax-gpu-day3.json
 ```
 
+Из сохранённых прогнозов можно выбрать смесь с QuerySoftMax58 и повторно проверить MiniLM с фиксированным весом 0.1, вычисляя логиты только для новых кандидатов.
+
+```powershell
+python -m ranking.blend_saved
+python -m ranking.cross_encoder --scores artifacts/yeti-querysoftmax-blend-day3-scores.csv --reuse-logits artifacts/crossencoder-top20-day3-logits.csv --logits artifacts/crossencoder-querysoftmax-top20-day3-logits.csv --output artifacts/crossencoder-querysoftmax-day3.json --weights 0.1
+```
+
 Для сравнения альтернативных моделей на двух расширенных наборах признаков используй LightGBM 4.7.0 и следующие запуски. Каждый обучает три модели на общей таблице признаков; контрольный YetiRank на каждой конфигурации уже измерен.
 
 ```powershell

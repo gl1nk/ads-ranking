@@ -7,7 +7,7 @@ from time import perf_counter
 import numpy as np
 import pandas as pd
 
-from ranking.data import CANDIDATE_KEYS, DEVELOPMENT_SPLIT, load_labeled_days, write_csv
+from ranking.data import CANDIDATE_KEYS, DEVELOPMENT_SPLIT, load_labeled_days, read_candidate_scores, read_score_table, write_csv
 from ranking.ensemble import normalize_within_search
 from ranking.metrics import ndcg_at_10_by_search
 
@@ -104,27 +104,22 @@ def rerank_shortlist(ranked: pd.DataFrame, top_k: int, logits: np.ndarray, weigh
     return result
 
 
-def _read_matching_scores(path: Path, candidates: pd.DataFrame, column: str) -> pd.Series:
-    scores = pd.read_csv(
-        path, dtype={key: "string" for key in CANDIDATE_KEYS}, keep_default_na=False,
-        converters={column: lambda value: float(value) if value else np.nan},
-    )
-    if list(scores.columns) != [*CANDIDATE_KEYS, column] or len(scores) != len(candidates):
-        raise ValueError(f"{path} must contain exactly the expected candidate pairs and {column}")
-    if scores[CANDIDATE_KEYS].eq("").any().any() or scores.duplicated(CANDIDATE_KEYS).any():
-        raise ValueError(f"{path} contains missing or duplicate keys")
-    ordered = candidates[CANDIDATE_KEYS].merge(scores, on=CANDIDATE_KEYS, how="left", sort=False, validate="one_to_one", indicator=True)
-    if not ordered["_merge"].eq("both").all():
-        raise ValueError(f"{path} candidate keys do not match")
-    return pd.Series(pd.to_numeric(ordered[column]).to_numpy(dtype=float), index=candidates.index)
+def reuse_cached_logits(shortlist: pd.DataFrame, path: Path) -> tuple[np.ndarray, np.ndarray]:
+    """Align overlapping logits from a prior shortlist; identify new candidates."""
+    cache = read_score_table(path, ["logit"])
+    merged = shortlist[CANDIDATE_KEYS].merge(cache, on=CANDIDATE_KEYS, how="left", sort=False, validate="one_to_one", indicator=True)
+    return merged["logit"].to_numpy(dtype=float, copy=True), merged["_merge"].eq("both").to_numpy()
 
 
-def evaluate_cross_encoder(train_path: Path, score_path: Path, logit_path: Path, top_k: int, threads: int, batch_size: int) -> dict:
+def evaluate_cross_encoder(
+    train_path: Path, score_path: Path, logit_path: Path, top_k: int, threads: int, batch_size: int,
+    *, reuse_logit_path: Path | None = None, weights: tuple[float, ...] = BLEND_WEIGHTS,
+) -> dict:
     import onnxruntime as ort
 
     _, day = DEVELOPMENT_SPLIT
     data = load_labeled_days(train_path, (day,), {"pctr": "float64", "query": "string", "title": "string"})
-    data["score"] = _read_matching_scores(score_path, data, "score")
+    data["score"] = read_candidate_scores(score_path, data, ["score"])["score"]
     baseline = ndcg_at_10_by_search(data)
     if baseline.empty:
         raise ValueError("no validation searches have a positive target")
@@ -135,17 +130,25 @@ def evaluate_cross_encoder(train_path: Path, score_path: Path, logit_path: Path,
     shortlist_search_coverage = positive_shortlist["search_id"].nunique() / len(baseline)
     print(f"Base ensemble NDCG@10 = {baseline.mean():.8f}", flush=True)
     if logit_path.exists():
-        logits = _read_matching_scores(logit_path, shortlist, "logit").to_numpy()
+        logits = read_candidate_scores(logit_path, shortlist, ["logit"])["logit"].to_numpy(dtype=float)
+        cached = np.ones(len(shortlist), dtype=bool)
         print(f"Loaded {len(logits)} cached cross-encoder logits", flush=True)
     else:
-        encoder = MiniLMCrossEncoder(threads)
-        logits = shortlist_logits(shortlist, encoder, batch_size)
-        write_csv(shortlist[CANDIDATE_KEYS].assign(logit=logits), logit_path)
+        logits = np.full(len(shortlist), np.nan)
+        cached = np.zeros(len(shortlist), dtype=bool)
+        if reuse_logit_path is not None:
+            logits, cached = reuse_cached_logits(shortlist, reuse_logit_path)
+            print(f"Reused {int(cached.sum())} logits; {int((~cached).sum())} new candidates", flush=True)
+        if not cached.all():
+            encoder = MiniLMCrossEncoder(threads)
+            logits[~cached] = shortlist_logits(shortlist.loc[~cached], encoder, batch_size)
     missing_text = shortlist["query"].map(clean_text).eq("") | shortlist["title"].map(clean_text).eq("")
-    if not np.array_equal(np.isnan(logits), missing_text.to_numpy()):
+    if np.isinf(logits).any() or not np.array_equal(np.isnan(logits), missing_text.to_numpy()):
         raise ValueError("missing logit positions must match candidates with missing text")
+    if not logit_path.exists():
+        write_csv(shortlist[CANDIDATE_KEYS].assign(logit=logits), logit_path)
     results = {}
-    for weight in BLEND_WEIGHTS:
+    for weight in weights:
         scores = rerank_shortlist(ranked, top_k, logits, weight)
         per_search = ndcg_at_10_by_search(ranked.assign(score=scores))
         if not per_search.index.equals(baseline.index):
@@ -160,6 +163,8 @@ def evaluate_cross_encoder(train_path: Path, score_path: Path, logit_path: Path,
         "validation_day": day, "candidates": len(data), "evaluated_searches": len(baseline), "shortlist_candidates": len(shortlist),
         "shortlist_action_coverage": shortlist_action_coverage, "shortlist_search_coverage": shortlist_search_coverage,
         "finite_logits": int(np.isfinite(logits).sum()), "base_scores": str(score_path), "logits": str(logit_path),
+        "reused_candidates": int(cached.sum()), "new_candidates": int((~cached).sum()),
+        **({"reuse_logits": str(reuse_logit_path)} if reuse_logit_path is not None else {}),
         "base_ensemble_ndcg_at_10": float(baseline.mean()), "results": results, "best_weight": float(best),
     }
 
@@ -169,16 +174,23 @@ def main() -> None:
     parser.add_argument("--train", type=Path, default=Path("data/train.csv.gz"))
     parser.add_argument("--scores", type=Path, default=Path("artifacts/ensemble-fixed-day3-scores.csv"))
     parser.add_argument("--logits", type=Path, default=Path("artifacts/crossencoder-top20-day3-logits.csv"))
+    parser.add_argument("--reuse-logits", type=Path, help="reuse overlapping pairs from a prior MiniLM shortlist")
     parser.add_argument("--output", type=Path, default=Path("artifacts/crossencoder-day3.json"))
     parser.add_argument("--top-k", type=int, default=20)
     parser.add_argument("--threads", type=int, default=8)
     parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument("--weights", type=float, nargs="+", default=BLEND_WEIGHTS)
     args = parser.parse_args()
     if args.top_k < 10 or args.threads < 1 or args.batch_size < 1:
         parser.error("--top-k must be at least 10 and threads and batch size must be positive")
+    if not all(0 <= weight <= 1 for weight in args.weights) or len(set(args.weights)) != len(args.weights):
+        parser.error("--weights must be distinct values between zero and one")
     if args.output.exists() or args.output.resolve() == args.logits.resolve():
         parser.error("report must be a new path distinct from the logit cache")
-    report = evaluate_cross_encoder(args.train, args.scores, args.logits, args.top_k, args.threads, args.batch_size)
+    report = evaluate_cross_encoder(
+        args.train, args.scores, args.logits, args.top_k, args.threads, args.batch_size,
+        reuse_logit_path=args.reuse_logits, weights=tuple(args.weights),
+    )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x", encoding="utf-8") as file:
         json.dump(report, file, indent=2, allow_nan=False)

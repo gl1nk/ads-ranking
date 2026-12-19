@@ -1,0 +1,71 @@
+import argparse
+import json
+from pathlib import Path
+
+from ranking.data import CANDIDATE_KEYS, DEVELOPMENT_SPLIT, load_labeled_days, read_candidate_scores, write_csv
+from ranking.ensemble import blend_scores, normalize_within_search
+from ranking.metrics import ndcg_at_10_by_search
+
+
+QUERY_SOFTMAX_WEIGHTS = (0.10, 0.25, 0.50, 0.75)
+
+
+def compare_saved_blends(train_path: Path, base_path: Path, alternative_path: Path, scores_output: Path) -> dict:
+    _, day = DEVELOPMENT_SPLIT
+    candidates = load_labeled_days(train_path, (day,), {"pctr": "float64"})
+    base = read_candidate_scores(base_path, candidates, ["score"])["score"].to_numpy()
+    alternatives = read_candidate_scores(alternative_path, candidates, ["QuerySoftMax44", "QuerySoftMax58"])
+    alternative = alternatives["QuerySoftMax58"].to_numpy()
+    baseline = ndcg_at_10_by_search(candidates.assign(score=base))
+    query_softmax = ndcg_at_10_by_search(candidates.assign(score=alternative))
+    if baseline.empty or not baseline.index.equals(query_softmax.index):
+        raise ValueError("models must evaluate the same positive searches")
+    print(f"YetiRank ensemble NDCG@10 = {baseline.mean():.8f}", flush=True)
+    print(f"QuerySoftMax58 NDCG@10 = {query_softmax.mean():.8f}", flush=True)
+    normalized = {
+        "YetiRankEnsemble": normalize_within_search(candidates["search_id"], base),
+        "QuerySoftMax58": normalize_within_search(candidates["search_id"], alternative),
+    }
+    results = {}
+    for weight in QUERY_SOFTMAX_WEIGHTS:
+        weights = {"YetiRankEnsemble": 1 - weight, "QuerySoftMax58": weight}
+        scores = blend_scores(normalized, weights)
+        per_search = ndcg_at_10_by_search(candidates.assign(score=scores))
+        if not per_search.index.equals(baseline.index):
+            raise ValueError("blend evaluated different searches")
+        score = float(per_search.mean())
+        delta = score - float(baseline.mean())
+        results[str(weight)] = {"weights": weights, "ndcg_at_10": score, "delta_vs_ensemble": delta}
+        print(f"QuerySoftMax weight {weight:g}: NDCG@10 = {score:.8f} ({delta:+.8f})", flush=True)
+    best = max(results, key=lambda weight: results[weight]["ndcg_at_10"])
+    best_scores = blend_scores(normalized, results[best]["weights"])
+    write_csv(candidates[CANDIDATE_KEYS].assign(score=best_scores), scores_output)
+    return {
+        "validation_day": day, "candidates": len(candidates), "evaluated_searches": len(baseline),
+        "base_scores": str(base_path), "alternative_scores": str(alternative_path),
+        "base_ensemble_ndcg_at_10": float(baseline.mean()), "query_softmax_ndcg_at_10": float(query_softmax.mean()),
+        "normalization": "within_search_zscore_ddof_0", "results": results,
+        "best_weight": float(best), "best_scores_output": str(scores_output),
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Compare cached YetiRank and QuerySoftMax blends without retraining.")
+    parser.add_argument("--train", type=Path, default=Path("data/train.csv.gz"))
+    parser.add_argument("--base", type=Path, default=Path("artifacts/ensemble-fixed-day3-scores.csv"))
+    parser.add_argument("--alternatives", type=Path, default=Path("artifacts/query-softmax-gpu-day3-scores.csv"))
+    parser.add_argument("--scores-output", type=Path, default=Path("artifacts/yeti-querysoftmax-blend-day3-scores.csv"))
+    parser.add_argument("--output", type=Path, default=Path("artifacts/yeti-querysoftmax-blend-day3.json"))
+    args = parser.parse_args()
+    if args.output.exists() or args.scores_output.exists() or args.output.resolve() == args.scores_output.resolve():
+        parser.error("report and scores require distinct new paths")
+    report = compare_saved_blends(args.train, args.base, args.alternatives, args.scores_output)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with args.output.open("x", encoding="utf-8") as file:
+        json.dump(report, file, indent=2, allow_nan=False)
+        file.write("\n")
+    print(f"Saved blend metrics to {args.output}")
+
+
+if __name__ == "__main__":
+    main()
