@@ -145,6 +145,14 @@ python -m ranking.compare --search-context --pretrained --blink --output artifac
 python -m ranking.compare --search-context --pretrained --tune-catboost --output artifacts/yetirank-tuning-day3.json
 ```
 
+Для сравнения альтернативных моделей на двух расширенных наборах признаков используй LightGBM 4.7.0 и следующие запуски. Каждый обучает три модели на общей таблице признаков; контрольный YetiRank на каждой конфигурации уже измерен.
+
+```powershell
+python -m pip install lightgbm==4.7.0
+python -m ranking.compare --extended-text --compare-alternatives --output artifacts/alternatives-26-day3.json
+python -m ranking.compare --search-context --pretrained --compare-alternatives --output artifacts/alternatives-44-day3.json
+```
+
 Для воспроизведения эксперимента с обучением на выдачах с действиями используй следующий флаг.
 
 ```bash
