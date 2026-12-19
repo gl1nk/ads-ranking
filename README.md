@@ -139,6 +139,12 @@ python -m ranking.compare --search-context --pretrained --output artifacts/yetir
 python -m ranking.compare --search-context --pretrained --blink --output artifacts/yetirank-blink-day3.json
 ```
 
+Для сравнения глубины 8 и скорости обучения 0.05 на лучшем наборе из 44 признаков используй отдельный режим. Он рассчитывает признаки один раз и обучает две модели последовательно, сохраняя параметры и оценки каждой.
+
+```powershell
+python -m ranking.compare --search-context --pretrained --tune-catboost --output artifacts/yetirank-tuning-day3.json
+```
+
 Для воспроизведения эксперимента с обучением на выдачах с действиями используй следующий флаг.
 
 ```bash

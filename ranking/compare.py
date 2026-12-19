@@ -29,6 +29,10 @@ from ranking.metrics import ndcg_at_10_by_search
 
 
 _LAMBDAMART_LOSS = "LambdaMart:metric=NDCG;top=10;type=Base;denominator=LogPosition"
+_TUNING_OVERRIDES = {
+    "YetiRank-depth8": {"depth": 8},
+    "YetiRank-rate005": {"learning_rate": 0.05},
+}
 
 
 def _evaluate_predictions(
@@ -55,6 +59,7 @@ def compare_models(
     search_context: bool = False,
     pretrained: bool = False,
     blink: bool = False,
+    tune_catboost: bool = False,
 ) -> dict:
     if checkpoints != tuple(sorted(set(checkpoints))) or any(
         checkpoint < 1 or checkpoint > iterations for checkpoint in checkpoints
@@ -64,7 +69,7 @@ def compare_models(
         if (
             context is not None or text is not None or without_history
             or compare_objectives or compare_libraries or checkpoints or extended_text or active_searches_only
-            or morphology or semantic or search_context or pretrained or blink
+            or morphology or semantic or search_context or pretrained or blink or tune_catboost
         ):
             raise ValueError("--final-check uses the selected 17-feature YetiRank configuration")
         if iterations != DEFAULT_ITERATIONS:
@@ -98,8 +103,8 @@ def compare_models(
         text = SELECTED_TEXT_FEATURE
     if context is not None and text is not None:
         raise ValueError("choose one context or text feature")
-    if compare_objectives and compare_libraries:
-        raise ValueError("choose an objective comparison or a library comparison")
+    if sum((compare_objectives, compare_libraries, tune_catboost)) > 1:
+        raise ValueError("choose one model comparison mode")
     if compare_libraries:
         from ranking.lightgbm_model import predict_lightgbm
 
@@ -211,6 +216,7 @@ def compare_models(
     validation_pool = prediction_pool(validation, features, threads)
     params = catboost_parameters(iterations, threads)
     results = {"pctr": {"ndcg_at_10": baseline_score, "delta_vs_pctr": 0.0}}
+    parameter_overrides = _TUNING_OVERRIDES if tune_catboost else {}
     if compare_objectives:
         models = [
             ("YetiRank", CatBoostRanker, YETIRANK_LOSS),
@@ -218,6 +224,8 @@ def compare_models(
         ]
     elif compare_libraries or final_check:
         models = [("YetiRank", CatBoostRanker, YETIRANK_LOSS)]
+    elif tune_catboost:
+        models = [(name, CatBoostRanker, YETIRANK_LOSS) for name in parameter_overrides]
     else:
         models = [("CatBoostRanker", CatBoostRanker, YETIRANK_LOSS)]
         if context is None and text is None:
@@ -225,11 +233,15 @@ def compare_models(
     learning_curve = {}
     for name, model_class, loss in models:
         print(f"Training {name} with {loss}", flush=True)
-        model = model_class(loss_function=loss, verbose=25, **params)
+        model_params = params | parameter_overrides.get(name, {})
+        if tune_catboost:
+            print(f"Depth: {model_params['depth']}; learning rate: {model_params['learning_rate']}", flush=True)
+        model = model_class(loss_function=loss, verbose=25, **model_params)
         model.fit(train_pool)
         scores = model.predict(validation_pool, thread_count=threads)
         results[name] = {
             "loss_function": loss,
+            **({"parameters": model_params} if tune_catboost else {}),
             **_evaluate_predictions(name, candidates, scores, baseline),
         }
         if checkpoints:
@@ -340,6 +352,9 @@ def main() -> None:
     comparison_group.add_argument(
         "--final-check", action="store_true", help="evaluate the selected YetiRank on day 4"
     )
+    comparison_group.add_argument(
+        "--tune-catboost", action="store_true", help="compare depth 8 and learning rate 0.05 on the same features"
+    )
     parser.add_argument("--without-history", action="store_true", help="exclude all viewing history features")
     parser.add_argument("--active-searches-only", action="store_true", help="train only on searches with at least one action")
     parser.add_argument("--search-context", action="store_true", help="add extended text and relative search context")
@@ -370,6 +385,8 @@ def main() -> None:
         suffix += "-objectives"
     if args.compare_libraries:
         suffix += "-lightgbm"
+    if args.tune_catboost:
+        suffix += "-tuning"
     if args.checkpoints:
         suffix += f"-curve-{args.iterations}"
     default_output = (
@@ -394,6 +411,7 @@ def main() -> None:
             search_context=args.search_context,
             pretrained=args.pretrained,
             blink=args.blink,
+            tune_catboost=args.tune_catboost,
         )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)
