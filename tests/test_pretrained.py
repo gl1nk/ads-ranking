@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 
 from ranking.lexical import fit_title_statistics
-from ranking.pretrained import PRETRAINED_FEATURES, pretrained_features
+from ranking.pretrained import BLINK_FEATURES, PRETRAINED_FEATURES, pretrained_features
 
 
 class ExampleEncoder:
@@ -37,3 +37,7 @@ class PretrainedFeaturesTest(unittest.TestCase):
         frame = pd.DataFrame({"query": ["phone", "unknown", "[скрыто]"], "title": ["", "mobile", "mobile"]})
         result = pretrained_features(frame, self.encoder, self.statistics)
         self.assertTrue(result.isna().all().all())
+
+    def test_second_encoder_feature_names_are_distinct(self):
+        self.assertEqual(len(BLINK_FEATURES), len(PRETRAINED_FEATURES))
+        self.assertTrue(set(BLINK_FEATURES).isdisjoint(PRETRAINED_FEATURES))

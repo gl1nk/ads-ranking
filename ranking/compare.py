@@ -54,6 +54,7 @@ def compare_models(
     semantic: bool = False,
     search_context: bool = False,
     pretrained: bool = False,
+    blink: bool = False,
 ) -> dict:
     if checkpoints != tuple(sorted(set(checkpoints))) or any(
         checkpoint < 1 or checkpoint > iterations for checkpoint in checkpoints
@@ -63,7 +64,7 @@ def compare_models(
         if (
             context is not None or text is not None or without_history
             or compare_objectives or compare_libraries or checkpoints or extended_text or active_searches_only
-            or morphology or semantic or search_context or pretrained
+            or morphology or semantic or search_context or pretrained or blink
         ):
             raise ValueError("--final-check uses the selected 17-feature YetiRank configuration")
         if iterations != DEFAULT_ITERATIONS:
@@ -82,9 +83,10 @@ def compare_models(
         from ranking.search_context import SEARCH_CONTEXT_FEATURES, search_context_features
 
         extended_text = True
-    if pretrained:
+    if pretrained or blink:
         from importlib.metadata import version
         from ranking.pretrained import (
+            BLINK_FEATURES, BLINK_MODEL_DIR, BLINK_MODEL_ID, BLINK_REVISION,
             PRETRAINED_FEATURES, PRETRAINED_MODEL_ID, PRETRAINED_REVISION,
             load_pretrained_encoder, pretrained_features,
         )
@@ -150,6 +152,19 @@ def compare_models(
             "pretrained_revision": PRETRAINED_REVISION,
             "model2vec_version": version("model2vec"),
         }
+    if blink:
+        print("Loading frozen Blink multilingual embeddings", flush=True)
+        encoder = load_pretrained_encoder(BLINK_MODEL_ID, BLINK_REVISION, BLINK_MODEL_DIR)
+        print("Preparing Blink text similarities", flush=True)
+        additional = pretrained_features(data, encoder, statistics)
+        additional.columns = BLINK_FEATURES
+        data = pd.concat([data, additional], axis=1)
+        del additional, encoder
+        pretrained_metadata.update({
+            "blink_model": BLINK_MODEL_ID,
+            "blink_revision": BLINK_REVISION,
+            "model2vec_version": version("model2vec"),
+        })
     if extended_text:
         del statistics
     if morphology:
@@ -172,6 +187,8 @@ def compare_models(
         del additional
     if pretrained:
         features.extend(PRETRAINED_FEATURES)
+    if blink:
+        features.extend(BLINK_FEATURES)
     train, validation = split_labeled_days(data, train_days, validation_day)
     del data
 
@@ -326,6 +343,7 @@ def main() -> None:
     parser.add_argument("--without-history", action="store_true", help="exclude all viewing history features")
     parser.add_argument("--active-searches-only", action="store_true", help="train only on searches with at least one action")
     parser.add_argument("--search-context", action="store_true", help="add extended text and relative search context")
+    parser.add_argument("--blink", action="store_true", help="add five frozen Blink multilingual embedding similarities")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.iterations < 1 or args.threads < 1:
@@ -342,6 +360,8 @@ def main() -> None:
         suffix += "-semantic"
     if args.pretrained:
         suffix += "-pretrained"
+    if args.blink:
+        suffix += "-blink"
     if args.search_context:
         suffix += "-search-context"
     if args.active_searches_only:
@@ -373,6 +393,7 @@ def main() -> None:
             semantic=args.semantic,
             search_context=args.search_context,
             pretrained=args.pretrained,
+            blink=args.blink,
         )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)

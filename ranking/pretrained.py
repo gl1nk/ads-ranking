@@ -18,6 +18,10 @@ PRETRAINED_FEATURES = [
     "query_title_pretrained_word_min",
     "query_title_pretrained_word_idf_mean",
 ]
+BLINK_MODEL_ID = "minishlab/blink-multilingual-64M"
+BLINK_REVISION = "6107aafa513a61d25f7604a2f392f1c0caeca0c9"
+BLINK_MODEL_DIR = Path("artifacts/pretrained-models/blink-multilingual-64M-6107aaf")
+BLINK_FEATURES = [feature.replace("_pretrained_", "_blink_") for feature in PRETRAINED_FEATURES]
 _MODEL_FILES = ["config.json", "model.safetensors", "tokenizer.json"]
 _MAX_LENGTH = 128
 _BATCH_ROWS = 20_000
@@ -27,16 +31,19 @@ class TextEncoder(Protocol):
     def encode(self, sentences: list[str], *, max_length: int, normalize: bool) -> np.ndarray: ...
 
 
-def load_pretrained_encoder() -> TextEncoder:
+def load_pretrained_encoder(
+    model_id: str = PRETRAINED_MODEL_ID, revision: str = PRETRAINED_REVISION,
+    model_dir: Path = PRETRAINED_MODEL_DIR,
+) -> TextEncoder:
     from huggingface_hub import snapshot_download
     from model2vec import StaticModel
 
-    if not all((PRETRAINED_MODEL_DIR / name).is_file() for name in _MODEL_FILES):
+    if not all((model_dir / name).is_file() for name in _MODEL_FILES):
         snapshot_download(
-            PRETRAINED_MODEL_ID, revision=PRETRAINED_REVISION,
-            allow_patterns=[*_MODEL_FILES, "README.md"], local_dir=PRETRAINED_MODEL_DIR,
+            model_id, revision=revision,
+            allow_patterns=[*_MODEL_FILES, "README.md"], local_dir=model_dir,
         )
-    return StaticModel.from_pretrained(PRETRAINED_MODEL_DIR)
+    return StaticModel.from_pretrained(model_dir)
 
 
 def _encode(model: TextEncoder, texts: list[str]) -> tuple[np.ndarray, np.ndarray]:

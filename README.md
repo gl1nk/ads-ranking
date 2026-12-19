@@ -133,6 +133,12 @@ $env:HF_HUB_DISABLE_XET = '1'
 python -m ranking.compare --search-context --pretrained --output artifacts/yetirank-pretrained-context-day3.json
 ```
 
+Для сравнения второй предобученной модели Blink на 49 признаках используй следующий запуск (те же зависимости и настройки кеша).
+
+```powershell
+python -m ranking.compare --search-context --pretrained --blink --output artifacts/yetirank-blink-day3.json
+```
+
 Для воспроизведения эксперимента с обучением на выдачах с действиями используй следующий флаг.
 
 ```bash
