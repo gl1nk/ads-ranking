@@ -197,6 +197,12 @@ python -m ranking.history_drift
 python -m ranking.compare --search-context --pretrained --past-impressions --without-view-recency --query-softmax --task-type GPU --learning-rate 0.05 --iterations 250 --model-scores-output artifacts/query-softmax-no-view-recency-day3-scores.csv --output artifacts/query-softmax-no-view-recency-day3.json
 ```
 
+Чтобы проверить признаки ожидаемого `pctr`, добавь `--expected-pctr` к контрольному QuerySoftMax58. Два вспомогательных регрессора и ранкер обучаются на GPU, скоры проверочного дня и диагностика прогнозов сохраняются отдельно.
+
+```powershell
+python -m ranking.compare --search-context --pretrained --past-impressions --expected-pctr --query-softmax --task-type GPU --learning-rate 0.05 --iterations 250 --model-scores-output artifacts/query-softmax-expected-pctr-day3-scores.csv --output artifacts/query-softmax-expected-pctr-day3.json
+```
+
 Для сравнения альтернативных моделей на двух расширенных наборах признаков используй LightGBM 4.7.0 и следующие запуски. Каждый обучает три модели на общей таблице признаков; контрольный YetiRank на каждой конфигурации уже измерен.
 
 ```powershell

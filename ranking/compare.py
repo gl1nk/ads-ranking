@@ -72,6 +72,7 @@ def compare_models(
     task_type: str = "CPU",
     query_softmax: bool = False,
     without_view_recency: bool = False,
+    expected_pctr: bool = False,
 ) -> dict:
     ensemble_mode = compare_ensemble or score_ensemble
     paired_feature_mode = ensemble_mode or compare_query_softmax
@@ -92,14 +93,14 @@ def compare_models(
             context is not None or text is not None or without_history or without_view_recency
             or compare_objectives or compare_libraries or checkpoints or extended_text or active_searches_only
             or morphology or semantic or search_context or pretrained or blink or tune_catboost
-            or compare_alternatives or past_impressions or paired_feature_mode or query_softmax
+            or compare_alternatives or past_impressions or paired_feature_mode or query_softmax or expected_pctr
         ):
             raise ValueError("--final-check uses the selected 17-feature YetiRank configuration")
         if iterations != DEFAULT_ITERATIONS or learning_rate != DEFAULT_LEARNING_RATE or task_type != "CPU":
             raise ValueError(f"--final-check uses {DEFAULT_ITERATIONS} iterations, learning rate {DEFAULT_LEARNING_RATE}, and CPU")
         text = SELECTED_TEXT_FEATURE
     if paired_feature_mode:
-        if context is not None or text is not None or without_history or without_view_recency or active_searches_only or morphology or semantic or blink or checkpoints:
+        if context is not None or text is not None or without_history or without_view_recency or active_searches_only or morphology or semantic or blink or checkpoints or expected_pctr:
             raise ValueError("the paired comparison uses the selected 44- and 58-feature configurations")
         search_context = pretrained = past_impressions = True
     if ensemble_mode:
@@ -250,6 +251,18 @@ def compare_models(
         features.extend(PAST_IMPRESSION_FEATURES)
     train, validation = split_labeled_days(data, train_days, validation_day)
     del data
+    expected_pctr_metadata = {}
+    if expected_pctr:
+        from ranking.expected_pctr import EXPECTED_PCTR_FEATURES, cross_fit_expected_pctr
+
+        print("Cross-fitting auxiliary expected pctr on training searches", flush=True)
+        train_additional, validation_additional, expected_pctr_metadata = cross_fit_expected_pctr(
+            train, validation, features, threads, task_type,
+        )
+        train = pd.concat([train, train_additional], axis=1)
+        validation = pd.concat([validation, validation_additional], axis=1)
+        features.extend(EXPECTED_PCTR_FEATURES)
+        del train_additional, validation_additional
 
     candidates = validation[["search_id", "item_id", "target"]]
     baseline = ndcg_at_10_by_search(candidates.assign(score=validation["pctr"]))
@@ -446,6 +459,7 @@ def compare_models(
         **semantic_metadata,
         **pretrained_metadata,
         **past_metadata,
+        **expected_pctr_metadata,
         **ensemble_metadata,
         **({"model_scores_output": str(model_scores_output)} if model_scores_output is not None else {}),
         "results": results,
@@ -501,6 +515,7 @@ def main() -> None:
     parser.add_argument("--search-context", action="store_true", help="add extended text and relative search context")
     parser.add_argument("--blink", action="store_true", help="add five frozen Blink multilingual embedding similarities")
     parser.add_argument("--past-impressions", action="store_true", help="add statistics from strictly earlier impressions")
+    parser.add_argument("--expected-pctr", action="store_true", help="add cross-fitted pctr expectations and residuals")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--ensemble-scores-output", type=Path, help="write one ensemble score per validation candidate")
     parser.add_argument("--model-scores-output", type=Path, help="write each QuerySoftMax model's validation scores")
@@ -527,6 +542,8 @@ def main() -> None:
         suffix += "-search-context"
     if args.past_impressions:
         suffix += "-past-impressions"
+    if args.expected_pctr:
+        suffix += "-expected-pctr"
     if args.active_searches_only:
         suffix += "-active-searches"
     if args.compare_objectives:
@@ -589,6 +606,7 @@ def main() -> None:
             task_type=args.task_type,
             query_softmax=args.query_softmax,
             without_view_recency=args.without_view_recency,
+            expected_pctr=args.expected_pctr,
         )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)
