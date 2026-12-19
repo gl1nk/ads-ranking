@@ -1,0 +1,37 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+import pandas as pd
+
+from ranking.blend_saved import NEIGHBOR_BLEND_WEIGHTS, compare_neighbor_blends
+from ranking.metrics import ndcg_at_10_by_search
+
+
+class SavedNeighborBlendTest(unittest.TestCase):
+    def test_compare_and_save_best_with_shuffled_candidate_keys(self):
+        data = pd.DataFrame({
+            "search_id": ["s1", "s1", "s1", "s2", "s2"],
+            "item_id": ["a", "b", "c", "a", "b"],
+            "day": [3] * 5,
+            "target": [3, 0, 0, 0, 0],
+            "pctr": [0.1, 0.3, 0.2, 0.2, 0.1],
+        })
+        keys = data[["search_id", "item_id"]]
+        with TemporaryDirectory() as directory:
+            train, yeti, previous, neighbors, output = [Path(directory) / f"{name}.csv" for name in (
+                "train", "yeti", "previous", "neighbors", "output",
+            )]
+            data.to_csv(train, index=False)
+            keys.assign(score=[0., 2., 1., 0., 1.]).iloc[::-1].to_csv(yeti, index=False)
+            keys.assign(score=[1., 2., 0., 0., 1.]).to_csv(previous, index=False)
+            keys.assign(QuerySoftMax=[3., 0., 1., 1., 0.]).iloc[::-1].to_csv(neighbors, index=False)
+            report = compare_neighbor_blends(train, yeti, previous, neighbors, output)
+            self.assertEqual(list(report["results"]), list(NEIGHBOR_BLEND_WEIGHTS))
+            self.assertEqual(report["candidates"], 5)
+            self.assertEqual(report["evaluated_searches"], 1)
+            best = report["results"][report["best_blend"]]
+            self.assertEqual(best["ndcg_at_10"], max(row["ndcg_at_10"] for row in report["results"].values()))
+            saved = pd.read_csv(output)
+            pd.testing.assert_frame_equal(saved[["search_id", "item_id"]], keys)
+            self.assertEqual(ndcg_at_10_by_search(data.assign(score=saved["score"])).mean(), best["ndcg_at_10"])

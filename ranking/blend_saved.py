@@ -8,6 +8,12 @@ from ranking.metrics import ndcg_at_10_by_search
 
 
 QUERY_SOFTMAX_WEIGHTS = (0.10, 0.25, 0.50, 0.75)
+NEIGHBOR_BLEND_WEIGHTS = {
+    "replace_query_softmax58": {"YetiRankEnsemble": 0.5, "QuerySoftMax67": 0.5},
+    "add_neighbors_10": {"PreviousBlend": 0.9, "QuerySoftMax67": 0.1},
+    "add_neighbors_25": {"PreviousBlend": 0.75, "QuerySoftMax67": 0.25},
+    "add_neighbors_50": {"PreviousBlend": 0.5, "QuerySoftMax67": 0.5},
+}
 
 
 def compare_saved_blends(train_path: Path, base_path: Path, alternative_path: Path, scores_output: Path) -> dict:
@@ -49,17 +55,68 @@ def compare_saved_blends(train_path: Path, base_path: Path, alternative_path: Pa
     }
 
 
+def compare_neighbor_blends(
+    train_path: Path, yeti_path: Path, previous_path: Path, neighbor_path: Path, scores_output: Path,
+) -> dict:
+    _, day = DEVELOPMENT_SPLIT
+    candidates = load_labeled_days(train_path, (day,), {"pctr": "float64"})
+    predictions = {
+        "YetiRankEnsemble": read_candidate_scores(yeti_path, candidates, ["score"])["score"].to_numpy(),
+        "PreviousBlend": read_candidate_scores(previous_path, candidates, ["score"])["score"].to_numpy(),
+        "QuerySoftMax67": read_candidate_scores(neighbor_path, candidates, ["QuerySoftMax"])["QuerySoftMax"].to_numpy(),
+    }
+    baseline = ndcg_at_10_by_search(candidates.assign(score=predictions["PreviousBlend"]))
+    if baseline.empty:
+        raise ValueError("no validation searches have a positive target")
+    individual = {}
+    normalized = {}
+    for name, scores in predictions.items():
+        per_search = ndcg_at_10_by_search(candidates.assign(score=scores))
+        if not per_search.index.equals(baseline.index):
+            raise ValueError("models must evaluate the same positive searches")
+        individual[name] = float(per_search.mean())
+        normalized[name] = normalize_within_search(candidates["search_id"], scores)
+        print(f"{name} NDCG@10 = {individual[name]:.8f}", flush=True)
+    results = {}
+    for name, weights in NEIGHBOR_BLEND_WEIGHTS.items():
+        scores = blend_scores(normalized, weights)
+        per_search = ndcg_at_10_by_search(candidates.assign(score=scores))
+        if not per_search.index.equals(baseline.index):
+            raise ValueError("blend evaluated different searches")
+        score = float(per_search.mean())
+        delta = score - float(baseline.mean())
+        results[name] = {"weights": weights, "ndcg_at_10": score, "delta_vs_previous_blend": delta}
+        print(f"{name}: NDCG@10 = {score:.8f} ({delta:+.8f})", flush=True)
+    best = max(results, key=lambda name: results[name]["ndcg_at_10"])
+    best_scores = blend_scores(normalized, results[best]["weights"])
+    write_csv(candidates[CANDIDATE_KEYS].assign(score=best_scores), scores_output)
+    return {
+        "validation_day": day, "candidates": len(candidates), "evaluated_searches": len(baseline),
+        "yeti_scores": str(yeti_path), "previous_blend_scores": str(previous_path), "neighbor_scores": str(neighbor_path),
+        "individual_ndcg_at_10": individual, "normalization": "within_search_zscore_ddof_0",
+        "results": results, "best_blend": best, "best_scores_output": str(scores_output),
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Compare cached YetiRank and QuerySoftMax blends without retraining.")
     parser.add_argument("--train", type=Path, default=Path("data/train.csv.gz"))
     parser.add_argument("--base", type=Path, default=Path("artifacts/ensemble-fixed-day3-scores.csv"))
     parser.add_argument("--alternatives", type=Path, default=Path("artifacts/query-softmax-gpu-day3-scores.csv"))
-    parser.add_argument("--scores-output", type=Path, default=Path("artifacts/yeti-querysoftmax-blend-day3-scores.csv"))
-    parser.add_argument("--output", type=Path, default=Path("artifacts/yeti-querysoftmax-blend-day3.json"))
+    parser.add_argument("--neighbor-scores", type=Path, help="compare QuerySoftMax67 replacement and additions to the previous blend")
+    parser.add_argument("--previous-blend", type=Path, default=Path("artifacts/yeti-querysoftmax-blend-day3-scores.csv"))
+    parser.add_argument("--scores-output", type=Path)
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    prefix = "yeti-querysoftmax-neighbors-blend" if args.neighbor_scores else "yeti-querysoftmax-blend"
+    args.scores_output = args.scores_output or Path(f"artifacts/{prefix}-day3-scores.csv")
+    args.output = args.output or Path(f"artifacts/{prefix}-day3.json")
     if args.output.exists() or args.scores_output.exists() or args.output.resolve() == args.scores_output.resolve():
         parser.error("report and scores require distinct new paths")
-    report = compare_saved_blends(args.train, args.base, args.alternatives, args.scores_output)
+    if args.neighbor_scores:
+        report = compare_neighbor_blends(args.train, args.base, args.previous_blend, args.neighbor_scores, args.scores_output)
+    else:
+        report = compare_saved_blends(args.train, args.base, args.alternatives, args.scores_output)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x", encoding="utf-8") as file:
         json.dump(report, file, indent=2, allow_nan=False)

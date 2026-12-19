@@ -209,6 +209,13 @@ python -m ranking.compare --search-context --pretrained --past-impressions --exp
 python -m ranking.compare --search-context --pretrained --past-impressions --neighbors --query-softmax --task-type GPU --learning-rate 0.05 --iterations 250 --model-scores-output artifacts/query-softmax-neighbors-day3-scores.csv --output artifacts/query-softmax-neighbors-day3.json
 ```
 
+Чтобы проверить замену и добавление QuerySoftMax67 к сохранённому ансамблю, выполни два запуска. Второй использует кеш логитов прежнего топ-20 и фиксированный вес MiniLM 0.1.
+
+```powershell
+python -m ranking.blend_saved --neighbor-scores artifacts/query-softmax-neighbors-day3-scores.csv
+python -m ranking.cross_encoder --scores artifacts/yeti-querysoftmax-neighbors-blend-day3-scores.csv --reuse-logits artifacts/crossencoder-querysoftmax-top20-day3-logits.csv --logits artifacts/crossencoder-neighbors-top20-day3-logits.csv --output artifacts/crossencoder-neighbors-day3.json --weights 0.1
+```
+
 Для сравнения альтернативных моделей на двух расширенных наборах признаков используй LightGBM 4.7.0 и следующие запуски. Каждый обучает три модели на общей таблице признаков; контрольный YetiRank на каждой конфигурации уже измерен.
 
 ```powershell
