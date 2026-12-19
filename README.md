@@ -223,6 +223,13 @@ python -m ranking.blend_saved --neighbor-scores artifacts/query-softmax-neighbor
 python -m ranking.cross_encoder --scores artifacts/yeti-querysoftmax-neighbors-tuned-day3-scores.csv --reuse-logits artifacts/crossencoder-neighbors-top20-day3-logits.csv --logits artifacts/crossencoder-neighbors-tuned-top20-day3-logits.csv --output artifacts/crossencoder-neighbors-tuned-day3.json --weights 0 0.025 0.05 0.075 0.1
 ```
 
+Чтобы проверить число деревьев QuerySoftMax67 на GPU, обучи модель до 500 деревьев и измерь восемь срезов. Скоры полной модели используются для проверки прежнего фиксированного веса 0.55 в ансамбле.
+
+```powershell
+python -m ranking.compare --search-context --pretrained --past-impressions --neighbors --query-softmax --task-type GPU --learning-rate 0.05 --iterations 500 --checkpoints 150 200 250 300 350 400 450 500 --model-scores-output artifacts/query-softmax-neighbors-500-day3-scores.csv --output artifacts/query-softmax-neighbors-curve-day3.json
+python -m ranking.blend_saved --neighbor-scores artifacts/query-softmax-neighbors-500-day3-scores.csv --neighbor-weights 0.55 --scores-output artifacts/yeti-querysoftmax-neighbors-500-blend-day3-scores.csv --output artifacts/yeti-querysoftmax-neighbors-500-blend-day3.json
+```
+
 Для сравнения альтернативных моделей на двух расширенных наборах признаков используй LightGBM 4.7.0 и следующие запуски. Каждый обучает три модели на общей таблице признаков; контрольный YetiRank на каждой конфигурации уже измерен.
 
 ```powershell
