@@ -64,6 +64,7 @@ def compare_models(
     compare_alternatives: bool = False,
     learning_rate: float = DEFAULT_LEARNING_RATE,
     past_impressions: bool = False,
+    compare_ensemble: bool = False,
 ) -> dict:
     if not np.isfinite(learning_rate) or learning_rate <= 0:
         raise ValueError("learning rate must be finite and positive")
@@ -76,12 +77,18 @@ def compare_models(
             context is not None or text is not None or without_history
             or compare_objectives or compare_libraries or checkpoints or extended_text or active_searches_only
             or morphology or semantic or search_context or pretrained or blink or tune_catboost
-            or compare_alternatives or past_impressions
+            or compare_alternatives or past_impressions or compare_ensemble
         ):
             raise ValueError("--final-check uses the selected 17-feature YetiRank configuration")
         if iterations != DEFAULT_ITERATIONS or learning_rate != DEFAULT_LEARNING_RATE:
             raise ValueError(f"--final-check uses {DEFAULT_ITERATIONS} iterations and learning rate {DEFAULT_LEARNING_RATE}")
         text = SELECTED_TEXT_FEATURE
+    if compare_ensemble:
+        if context is not None or text is not None or without_history or active_searches_only or morphology or semantic or blink or checkpoints:
+            raise ValueError("--compare-ensemble uses the selected 44- and 58-feature configurations")
+        from ranking.ensemble import ENSEMBLE_WEIGHTS, blend_scores, normalize_within_search
+
+        search_context = pretrained = past_impressions = True
     if morphology:
         from ranking.morphology import MORPHOLOGY_FEATURES, morphology_features, stem_words
 
@@ -114,7 +121,7 @@ def compare_models(
         text = SELECTED_TEXT_FEATURE
     if context is not None and text is not None:
         raise ValueError("choose one context or text feature")
-    if sum((compare_objectives, compare_libraries, tune_catboost, compare_alternatives)) > 1:
+    if sum((compare_objectives, compare_libraries, tune_catboost, compare_alternatives, compare_ensemble)) > 1:
         raise ValueError("choose one model comparison mode")
     if tune_catboost and learning_rate != DEFAULT_LEARNING_RATE:
         raise ValueError("--tune-catboost compares predefined learning rates")
@@ -244,8 +251,11 @@ def compare_models(
         )
     print(f"pctr NDCG@10 = {baseline_score:.8f}", flush=True)
 
-    train_pool = training_pool(train, features, threads)
-    validation_pool = prediction_pool(validation, features, threads)
+    model_features = features
+    if compare_ensemble:
+        model_features = [feature for feature in features if feature not in PAST_IMPRESSION_FEATURES]
+    train_pool = training_pool(train, model_features, threads)
+    validation_pool = prediction_pool(validation, model_features, threads)
     params = catboost_parameters(iterations, threads, learning_rate=learning_rate)
     results = {"pctr": {"ndcg_at_10": baseline_score, "delta_vs_pctr": 0.0}}
     parameter_overrides = _TUNING_OVERRIDES if tune_catboost else {}
@@ -263,12 +273,27 @@ def compare_models(
             ("CatBoostRegressor", CatBoostRegressor, "RMSE"),
             ("LambdaMart", CatBoostRanker, _LAMBDAMART_LOSS),
         ]
+    elif compare_ensemble:
+        models = [
+            ("YetiRank44", CatBoostRanker, YETIRANK_LOSS),
+            ("CatBoostRegressor44", CatBoostRegressor, "RMSE"),
+            ("YetiRank58", CatBoostRanker, YETIRANK_LOSS),
+        ]
+        parameter_overrides = {
+            "CatBoostRegressor44": {"iterations": DEFAULT_ITERATIONS, "learning_rate": DEFAULT_LEARNING_RATE},
+        }
     else:
         models = [("CatBoostRanker", CatBoostRanker, YETIRANK_LOSS)]
         if context is None and text is None:
             models.insert(0, ("CatBoostRegressor", CatBoostRegressor, "RMSE"))
     learning_curve = {}
+    member_predictions = {}
     for name, model_class, loss in models:
+        if compare_ensemble and name == "YetiRank58":
+            del train_pool, validation_pool, model
+            model_features = features
+            train_pool = training_pool(train, model_features, threads)
+            validation_pool = prediction_pool(validation, model_features, threads)
         print(f"Training {name} with {loss}", flush=True)
         model_params = params | parameter_overrides.get(name, {})
         if tune_catboost:
@@ -278,9 +303,12 @@ def compare_models(
         scores = model.predict(validation_pool, thread_count=threads)
         results[name] = {
             "loss_function": loss,
-            **({"parameters": model_params} if tune_catboost else {}),
+            **({"parameters": model_params} if tune_catboost or compare_ensemble else {}),
+            **({"features": model_features} if compare_ensemble else {}),
             **_evaluate_predictions(name, candidates, scores, baseline),
         }
+        if compare_ensemble:
+            member_predictions[name] = scores
         if checkpoints:
             curve = {}
             for checkpoint in checkpoints:
@@ -295,6 +323,29 @@ def compare_models(
                         f"{name} @ {checkpoint}", candidates, scores, baseline
                     )
             learning_curve[name] = curve
+
+    ensemble_metadata = {}
+    if compare_ensemble:
+        normalized = {
+            name: normalize_within_search(candidates["search_id"], scores)
+            for name, scores in member_predictions.items()
+        }
+        best_member = max(member_predictions, key=lambda name: results[name]["ndcg_at_10"])
+        best_member_score = results[best_member]["ndcg_at_10"]
+        for name, weights in ENSEMBLE_WEIGHTS.items():
+            scores = blend_scores(normalized, weights)
+            evaluation = _evaluate_predictions(name, candidates, scores, baseline)
+            results[name] = {
+                "weights": weights, **evaluation,
+                "delta_vs_best_member": evaluation["ndcg_at_10"] - best_member_score,
+            }
+        best_blend = max(ENSEMBLE_WEIGHTS, key=lambda name: results[name]["ndcg_at_10"])
+        ensemble_metadata = {
+            "ensemble_normalization": "within_search_zscore_ddof_0",
+            "best_member": best_member,
+            "best_ensemble": best_blend,
+        }
+        print(f"Best ensemble: {best_blend}", flush=True)
 
     if compare_objectives:
         delta = results["LambdaMart"]["ndcg_at_10"] - results["YetiRank"]["ndcg_at_10"]
@@ -363,6 +414,7 @@ def compare_models(
         **semantic_metadata,
         **pretrained_metadata,
         **past_metadata,
+        **ensemble_metadata,
         "results": results,
     }
 
@@ -398,6 +450,9 @@ def main() -> None:
     )
     comparison_group.add_argument(
         "--compare-alternatives", action="store_true", help="train CatBoostRegressor, LambdaMart and LightGBM on the same features"
+    )
+    comparison_group.add_argument(
+        "--compare-ensemble", action="store_true", help="compare weighted blends of the selected 44- and 58-feature models"
     )
     parser.add_argument("--without-history", action="store_true", help="exclude all viewing history features")
     parser.add_argument("--active-searches-only", action="store_true", help="train only on searches with at least one action")
@@ -436,6 +491,8 @@ def main() -> None:
         suffix += "-tuning"
     if args.compare_alternatives:
         suffix += "-alternatives"
+    if args.compare_ensemble:
+        suffix += "-ensemble"
     if args.checkpoints:
         suffix += f"-curve-{args.iterations}"
     if args.learning_rate != DEFAULT_LEARNING_RATE:
@@ -466,6 +523,7 @@ def main() -> None:
             compare_alternatives=args.compare_alternatives,
             learning_rate=args.learning_rate,
             past_impressions=args.past_impressions,
+            compare_ensemble=args.compare_ensemble,
         )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)

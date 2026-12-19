@@ -163,6 +163,12 @@ python -m ranking.compare --search-context --pretrained --learning-rate 0.05 --i
 python -m ranking.compare --search-context --pretrained --past-impressions --learning-rate 0.05 --iterations 250 --output artifacts/yetirank-past-impressions-day3.json
 ```
 
+Для сравнения ансамблей переобучи три модели и измерь десять взвешенных комбинаций их нормализованных прогнозов.
+
+```powershell
+python -m ranking.compare --compare-ensemble --learning-rate 0.05 --iterations 250 --output artifacts/ensemble-day3.json
+```
+
 Для сравнения альтернативных моделей на двух расширенных наборах признаков используй LightGBM 4.7.0 и следующие запуски. Каждый обучает три модели на общей таблице признаков; контрольный YetiRank на каждой конфигурации уже измерен.
 
 ```powershell
