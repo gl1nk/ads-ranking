@@ -203,6 +203,12 @@ python -m ranking.compare --search-context --pretrained --past-impressions --wit
 python -m ranking.compare --search-context --pretrained --past-impressions --expected-pctr --query-softmax --task-type GPU --learning-rate 0.05 --iterations 250 --model-scores-output artifacts/query-softmax-expected-pctr-day3-scores.csv --output artifacts/query-softmax-expected-pctr-day3.json
 ```
 
+Чтобы проверить контекст похожих объявлений, добавь `--neighbors` к QuerySoftMax58 с замороженной Potion. Ранкер получает 67 признаков и обучается на GPU.
+
+```powershell
+python -m ranking.compare --search-context --pretrained --past-impressions --neighbors --query-softmax --task-type GPU --learning-rate 0.05 --iterations 250 --model-scores-output artifacts/query-softmax-neighbors-day3-scores.csv --output artifacts/query-softmax-neighbors-day3.json
+```
+
 Для сравнения альтернативных моделей на двух расширенных наборах признаков используй LightGBM 4.7.0 и следующие запуски. Каждый обучает три модели на общей таблице признаков; контрольный YetiRank на каждой конфигурации уже измерен.
 
 ```powershell

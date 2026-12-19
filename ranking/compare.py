@@ -73,6 +73,7 @@ def compare_models(
     query_softmax: bool = False,
     without_view_recency: bool = False,
     expected_pctr: bool = False,
+    neighbors: bool = False,
 ) -> dict:
     ensemble_mode = compare_ensemble or score_ensemble
     paired_feature_mode = ensemble_mode or compare_query_softmax
@@ -93,16 +94,18 @@ def compare_models(
             context is not None or text is not None or without_history or without_view_recency
             or compare_objectives or compare_libraries or checkpoints or extended_text or active_searches_only
             or morphology or semantic or search_context or pretrained or blink or tune_catboost
-            or compare_alternatives or past_impressions or paired_feature_mode or query_softmax or expected_pctr
+            or compare_alternatives or past_impressions or paired_feature_mode or query_softmax or expected_pctr or neighbors
         ):
             raise ValueError("--final-check uses the selected 17-feature YetiRank configuration")
         if iterations != DEFAULT_ITERATIONS or learning_rate != DEFAULT_LEARNING_RATE or task_type != "CPU":
             raise ValueError(f"--final-check uses {DEFAULT_ITERATIONS} iterations, learning rate {DEFAULT_LEARNING_RATE}, and CPU")
         text = SELECTED_TEXT_FEATURE
     if paired_feature_mode:
-        if context is not None or text is not None or without_history or without_view_recency or active_searches_only or morphology or semantic or blink or checkpoints or expected_pctr:
+        if context is not None or text is not None or without_history or without_view_recency or active_searches_only or morphology or semantic or blink or checkpoints or expected_pctr or neighbors:
             raise ValueError("the paired comparison uses the selected 44- and 58-feature configurations")
         search_context = pretrained = past_impressions = True
+    if neighbors and not pretrained:
+        raise ValueError("--neighbors requires --pretrained")
     if ensemble_mode:
         from ranking.ensemble import ENSEMBLE_WEIGHTS, SELECTED_ENSEMBLE_NAME, blend_scores, normalize_within_search
     if morphology:
@@ -198,13 +201,27 @@ def compare_models(
         data = pd.concat([data, additional], axis=1)
         del embeddings, additional
     pretrained_metadata = {}
+    neighbor_metadata = {}
     if pretrained:
         print("Loading frozen pretrained multilingual embeddings", flush=True)
         encoder = load_pretrained_encoder()
         print("Preparing pretrained text similarities", flush=True)
         additional = pretrained_features(data, encoder, statistics)
         data = pd.concat([data, additional], axis=1)
-        del additional, encoder
+        del additional
+        if neighbors:
+            from ranking.neighbors import NEIGHBOR_FEATURES, NEIGHBOR_PARAMETERS, neighbor_features
+
+            print("Preparing similar-candidate features within each search", flush=True)
+            additional = neighbor_features(data, encoder)
+            coverage = additional["neighbor_count"].gt(0).groupby(data["day"]).mean()
+            neighbor_metadata = {
+                "neighbor_parameters": NEIGHBOR_PARAMETERS,
+                "neighbor_coverage_by_day": {str(day): float(value) for day, value in coverage.items()},
+            }
+            data = pd.concat([data, additional], axis=1)
+            del additional
+        del encoder
         pretrained_metadata = {
             "pretrained_model": PRETRAINED_MODEL_ID,
             "pretrained_revision": PRETRAINED_REVISION,
@@ -249,6 +266,8 @@ def compare_models(
         features.extend(BLINK_FEATURES)
     if past_impressions:
         features.extend(PAST_IMPRESSION_FEATURES)
+    if neighbors:
+        features.extend(NEIGHBOR_FEATURES)
     train, validation = split_labeled_days(data, train_days, validation_day)
     del data
     expected_pctr_metadata = {}
@@ -460,6 +479,7 @@ def compare_models(
         **pretrained_metadata,
         **past_metadata,
         **expected_pctr_metadata,
+        **neighbor_metadata,
         **ensemble_metadata,
         **({"model_scores_output": str(model_scores_output)} if model_scores_output is not None else {}),
         "results": results,
@@ -516,6 +536,7 @@ def main() -> None:
     parser.add_argument("--blink", action="store_true", help="add five frozen Blink multilingual embedding similarities")
     parser.add_argument("--past-impressions", action="store_true", help="add statistics from strictly earlier impressions")
     parser.add_argument("--expected-pctr", action="store_true", help="add cross-fitted pctr expectations and residuals")
+    parser.add_argument("--neighbors", action="store_true", help="compare candidates to similar titles in the same search")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--ensemble-scores-output", type=Path, help="write one ensemble score per validation candidate")
     parser.add_argument("--model-scores-output", type=Path, help="write each QuerySoftMax model's validation scores")
@@ -544,6 +565,8 @@ def main() -> None:
         suffix += "-past-impressions"
     if args.expected_pctr:
         suffix += "-expected-pctr"
+    if args.neighbors:
+        suffix += "-neighbors"
     if args.active_searches_only:
         suffix += "-active-searches"
     if args.compare_objectives:
@@ -607,6 +630,7 @@ def main() -> None:
             query_softmax=args.query_softmax,
             without_view_recency=args.without_view_recency,
             expected_pctr=args.expected_pctr,
+            neighbors=args.neighbors,
         )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)
