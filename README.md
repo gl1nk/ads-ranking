@@ -263,6 +263,13 @@ python -m ranking.compare --search-context --pretrained --past-impressions --nei
 python -m ranking.blend_saved --previous-blend artifacts/yeti-querysoftmax-neighbors-500-blend-day3-scores.csv --checkpoint-scores artifacts/pairlogit-neighbors-checkpoints-day3-scores.csv --checkpoint-weight 0.275 --scores-output artifacts/pairlogit-checkpoint-blend-day3-scores.csv --output artifacts/pairlogit-checkpoint-blend-day3.json
 ```
 
+Чтобы проверить классический YetiRank на GPU и его добавление к действующему ансамблю, запусти следующие команды.
+
+```powershell
+python -m ranking.compare --search-context --pretrained --past-impressions --neighbors --yeti-classic --task-type GPU --learning-rate 0.05 --iterations 500 --model-scores-output artifacts/yeti-classic-neighbors-500-day3-scores.csv --output artifacts/yeti-classic-neighbors-500-day3.json
+python -m ranking.blend_saved --previous-blend artifacts/pairlogit-checkpoint-blend-day3-scores.csv --neighbor-scores artifacts/yeti-classic-neighbors-500-day3-scores.csv --neighbor-score-column YetiRankClassic --neighbor-score-name YetiRankClassic67 --neighbor-weights 0.10 0.25 0.50 --scores-output artifacts/yeti-classic-current-blend-day3-scores.csv --output artifacts/yeti-classic-current-blend-day3.json
+```
+
 Для сравнения альтернативных моделей на двух расширенных наборах признаков используй LightGBM 4.7.0 и следующие запуски. Каждый обучает три модели на общей таблице признаков; контрольный YetiRank на каждой конфигурации уже измерен.
 
 ```powershell

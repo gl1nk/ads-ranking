@@ -82,6 +82,7 @@ def compare_models(
     tune_query_softmax: bool = False,
     pair_logit: bool = False,
     checkpoint_scores_output: Path | None = None,
+    yeti_classic: bool = False,
 ) -> dict:
     ensemble_mode = compare_ensemble or score_ensemble
     paired_feature_mode = ensemble_mode or compare_query_softmax
@@ -89,8 +90,8 @@ def compare_models(
         raise ValueError("--score-ensemble requires --ensemble-scores-output")
     if ensemble_scores_output is not None and (not ensemble_mode or ensemble_scores_output.exists()):
         raise ValueError("ensemble scores require an ensemble mode and a new output path")
-    if model_scores_output is not None and (not (compare_query_softmax or query_softmax or tune_query_softmax or pair_logit) or model_scores_output.exists()):
-        raise ValueError("model scores require a QuerySoftMax or PairLogit mode and a new output path")
+    if model_scores_output is not None and (not (compare_query_softmax or query_softmax or tune_query_softmax or pair_logit or yeti_classic) or model_scores_output.exists()):
+        raise ValueError("model scores require a supported ranker comparison mode and a new output path")
     if best_checkpoint_scores_output is not None:
         if not query_softmax or not checkpoints or best_checkpoint_scores_output.exists():
             raise ValueError("best checkpoint scores require --query-softmax, --checkpoints, and a new output path")
@@ -112,7 +113,7 @@ def compare_models(
             context is not None or text is not None or without_history or without_view_recency
             or compare_objectives or compare_libraries or checkpoints or extended_text or active_searches_only
             or morphology or semantic or search_context or pretrained or blink or tune_catboost
-            or compare_alternatives or past_impressions or paired_feature_mode or query_softmax or expected_pctr or neighbors or tune_query_softmax or pair_logit
+            or compare_alternatives or past_impressions or paired_feature_mode or query_softmax or expected_pctr or neighbors or tune_query_softmax or pair_logit or yeti_classic
         ):
             raise ValueError("--final-check uses the selected 17-feature YetiRank configuration")
         if iterations != DEFAULT_ITERATIONS or learning_rate != DEFAULT_LEARNING_RATE or task_type != "CPU":
@@ -158,7 +159,7 @@ def compare_models(
         text = SELECTED_TEXT_FEATURE
     if context is not None and text is not None:
         raise ValueError("choose one context or text feature")
-    if sum((compare_objectives, compare_libraries, tune_catboost, compare_alternatives, compare_ensemble, score_ensemble, compare_query_softmax, query_softmax, tune_query_softmax, pair_logit)) > 1:
+    if sum((compare_objectives, compare_libraries, tune_catboost, compare_alternatives, compare_ensemble, score_ensemble, compare_query_softmax, query_softmax, tune_query_softmax, pair_logit, yeti_classic)) > 1:
         raise ValueError("choose one model comparison mode")
     if tune_catboost and learning_rate != DEFAULT_LEARNING_RATE:
         raise ValueError("--tune-catboost compares predefined learning rates")
@@ -360,6 +361,8 @@ def compare_models(
         models = [("QuerySoftMax", CatBoostRanker, "QuerySoftMax")]
     elif pair_logit:
         models = [("PairLogit", CatBoostRanker, "PairLogit")]
+    elif yeti_classic:
+        models = [("YetiRankClassic", CatBoostRanker, "YetiRank:mode=Classic")]
     else:
         models = [("CatBoostRanker", CatBoostRanker, YETIRANK_LOSS)]
         if context is None and text is None:
@@ -574,6 +577,7 @@ def main() -> None:
     comparison_group.add_argument("--query-softmax", action="store_true", help="train QuerySoftMax on the selected features")
     comparison_group.add_argument("--tune-query-softmax", action="store_true", help="compare QuerySoftMax depth 8 at rate 0.05 and depth 6 at rate 0.025")
     comparison_group.add_argument("--pair-logit", action="store_true", help="train PairLogit on the selected features")
+    comparison_group.add_argument("--yeti-classic", action="store_true", help="train classic YetiRank on the selected features")
     parser.add_argument("--without-history", action="store_true", help="exclude all viewing history features")
     parser.add_argument("--without-view-recency", action="store_true", help="exclude the two hours-since-view fields")
     parser.add_argument("--active-searches-only", action="store_true", help="train only on searches with at least one action")
@@ -584,7 +588,7 @@ def main() -> None:
     parser.add_argument("--neighbors", action="store_true", help="compare candidates to similar titles in the same search")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--ensemble-scores-output", type=Path, help="write one ensemble score per validation candidate")
-    parser.add_argument("--model-scores-output", type=Path, help="write each QuerySoftMax or PairLogit model's validation scores")
+    parser.add_argument("--model-scores-output", type=Path, help="write validation scores for the selected rankers")
     parser.add_argument("--best-checkpoint-scores-output", type=Path, help="write the highest-NDCG QuerySoftMax checkpoint's validation scores")
     parser.add_argument("--checkpoint-scores-output", type=Path, help="write validation scores for every specified checkpoint of a single ranker")
     args = parser.parse_args()
@@ -636,6 +640,8 @@ def main() -> None:
         suffix += "-query-softmax-tune"
     if args.pair_logit:
         suffix += "-pair-logit"
+    if args.yeti_classic:
+        suffix += "-yeti-classic"
     if args.checkpoints:
         suffix += f"-curve-{args.iterations}"
     if args.learning_rate != DEFAULT_LEARNING_RATE:
@@ -690,6 +696,7 @@ def main() -> None:
             tune_query_softmax=args.tune_query_softmax,
             pair_logit=args.pair_logit,
             checkpoint_scores_output=args.checkpoint_scores_output,
+            yeti_classic=args.yeti_classic,
         )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)
