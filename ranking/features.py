@@ -9,6 +9,7 @@ _WORD = re.compile(r"[^\W_]+")
 CATEGORICAL_FEATURES = ["category", "location_id"]
 TEXT_DTYPES = {"query": "string", "title": "string"}
 SELECTED_TEXT_FEATURE = "query_title_trigram_overlap"
+VIEW_RECENCY_FEATURES = ("user_item_hours_since_view", "user_logcat_hours_since_view")
 
 _BASE_FEATURE_DTYPES = {
     "pctr": "float64",
@@ -31,10 +32,14 @@ _HISTORY_FEATURE_DTYPES = {
 }
 
 
-def tabular_feature_dtypes(*, without_history: bool = False) -> dict[str, str]:
+def tabular_feature_dtypes(*, without_history: bool = False, without_view_recency: bool = False) -> dict[str, str]:
     if without_history:
         return _BASE_FEATURE_DTYPES.copy()
-    return _BASE_FEATURE_DTYPES | _HISTORY_FEATURE_DTYPES
+    features = _BASE_FEATURE_DTYPES | _HISTORY_FEATURE_DTYPES
+    if without_view_recency:
+        for column in VIEW_RECENCY_FEATURES:
+            del features[column]
+    return features
 
 
 def pctr_rank(candidates: pd.DataFrame) -> pd.Series:

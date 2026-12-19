@@ -190,6 +190,13 @@ python -m ranking.blend_saved
 python -m ranking.cross_encoder --scores artifacts/yeti-querysoftmax-blend-day3-scores.csv --reuse-logits artifacts/crossencoder-top20-day3-logits.csv --logits artifacts/crossencoder-querysoftmax-top20-day3-logits.csv --output artifacts/crossencoder-querysoftmax-day3.json --weights 0.1
 ```
 
+Для диагностики сдвига пользовательской истории сравни её распределения по дням без меток. Затем проверь QuerySoftMax на GPU, исключив только два поля давности просмотра.
+
+```powershell
+python -m ranking.history_drift
+python -m ranking.compare --search-context --pretrained --past-impressions --without-view-recency --query-softmax --task-type GPU --learning-rate 0.05 --iterations 250 --model-scores-output artifacts/query-softmax-no-view-recency-day3-scores.csv --output artifacts/query-softmax-no-view-recency-day3.json
+```
+
 Для сравнения альтернативных моделей на двух расширенных наборах признаков используй LightGBM 4.7.0 и следующие запуски. Каждый обучает три модели на общей таблице признаков; контрольный YetiRank на каждой конфигурации уже измерен.
 
 ```powershell

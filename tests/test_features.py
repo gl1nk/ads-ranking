@@ -3,11 +3,22 @@ import unittest
 import pandas as pd
 
 from ranking.features import (
+    VIEW_RECENCY_FEATURES,
     pctr_rank,
     price_to_search_median,
     query_title_overlap,
     query_title_trigram_overlap,
+    tabular_feature_dtypes,
 )
+
+
+class TabularFeaturesTest(unittest.TestCase):
+    def test_without_view_recency_excludes_only_two_fields(self):
+        full = tabular_feature_dtypes()
+        reduced = tabular_feature_dtypes(without_view_recency=True)
+        self.assertEqual(list(reduced), [column for column in full if column not in VIEW_RECENCY_FEATURES])
+        self.assertEqual(len(reduced), 13)
+        self.assertEqual(len(tabular_feature_dtypes()), 15)
 
 
 class SearchContextTest(unittest.TestCase):

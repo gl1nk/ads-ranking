@@ -70,6 +70,8 @@ def compare_models(
     compare_query_softmax: bool = False,
     model_scores_output: Path | None = None,
     task_type: str = "CPU",
+    query_softmax: bool = False,
+    without_view_recency: bool = False,
 ) -> dict:
     ensemble_mode = compare_ensemble or score_ensemble
     paired_feature_mode = ensemble_mode or compare_query_softmax
@@ -77,8 +79,8 @@ def compare_models(
         raise ValueError("--score-ensemble requires --ensemble-scores-output")
     if ensemble_scores_output is not None and (not ensemble_mode or ensemble_scores_output.exists()):
         raise ValueError("ensemble scores require an ensemble mode and a new output path")
-    if model_scores_output is not None and (not compare_query_softmax or model_scores_output.exists()):
-        raise ValueError("model scores require --compare-query-softmax and a new output path")
+    if model_scores_output is not None and (not (compare_query_softmax or query_softmax) or model_scores_output.exists()):
+        raise ValueError("model scores require a QuerySoftMax mode and a new output path")
     if not np.isfinite(learning_rate) or learning_rate <= 0:
         raise ValueError("learning rate must be finite and positive")
     if checkpoints != tuple(sorted(set(checkpoints))) or any(
@@ -87,17 +89,17 @@ def compare_models(
         raise ValueError("checkpoints must be distinct increasing iteration numbers within the training budget")
     if final_check:
         if (
-            context is not None or text is not None or without_history
+            context is not None or text is not None or without_history or without_view_recency
             or compare_objectives or compare_libraries or checkpoints or extended_text or active_searches_only
             or morphology or semantic or search_context or pretrained or blink or tune_catboost
-            or compare_alternatives or past_impressions or paired_feature_mode
+            or compare_alternatives or past_impressions or paired_feature_mode or query_softmax
         ):
             raise ValueError("--final-check uses the selected 17-feature YetiRank configuration")
         if iterations != DEFAULT_ITERATIONS or learning_rate != DEFAULT_LEARNING_RATE or task_type != "CPU":
             raise ValueError(f"--final-check uses {DEFAULT_ITERATIONS} iterations, learning rate {DEFAULT_LEARNING_RATE}, and CPU")
         text = SELECTED_TEXT_FEATURE
     if paired_feature_mode:
-        if context is not None or text is not None or without_history or active_searches_only or morphology or semantic or blink or checkpoints:
+        if context is not None or text is not None or without_history or without_view_recency or active_searches_only or morphology or semantic or blink or checkpoints:
             raise ValueError("the paired comparison uses the selected 44- and 58-feature configurations")
         search_context = pretrained = past_impressions = True
     if ensemble_mode:
@@ -134,14 +136,14 @@ def compare_models(
         text = SELECTED_TEXT_FEATURE
     if context is not None and text is not None:
         raise ValueError("choose one context or text feature")
-    if sum((compare_objectives, compare_libraries, tune_catboost, compare_alternatives, compare_ensemble, score_ensemble, compare_query_softmax)) > 1:
+    if sum((compare_objectives, compare_libraries, tune_catboost, compare_alternatives, compare_ensemble, score_ensemble, compare_query_softmax, query_softmax)) > 1:
         raise ValueError("choose one model comparison mode")
     if tune_catboost and learning_rate != DEFAULT_LEARNING_RATE:
         raise ValueError("--tune-catboost compares predefined learning rates")
     if compare_libraries or compare_alternatives:
         from ranking.lightgbm_model import predict_lightgbm
 
-    feature_dtypes = tabular_feature_dtypes(without_history=without_history)
+    feature_dtypes = tabular_feature_dtypes(without_history=without_history, without_view_recency=without_view_recency)
     input_dtypes = feature_dtypes | TEXT_DTYPES if text is not None else feature_dtypes
     train_days, validation_day = FINAL_SPLIT if final_check else DEVELOPMENT_SPLIT
     data = load_labeled_days(path, (*train_days, validation_day), input_dtypes)
@@ -301,6 +303,8 @@ def compare_models(
             ("QuerySoftMax44", CatBoostRanker, "QuerySoftMax"),
             ("QuerySoftMax58", CatBoostRanker, "QuerySoftMax"),
         ]
+    elif query_softmax:
+        models = [("QuerySoftMax", CatBoostRanker, "QuerySoftMax")]
     else:
         models = [("CatBoostRanker", CatBoostRanker, YETIRANK_LOSS)]
         if context is None and text is None:
@@ -490,7 +494,9 @@ def main() -> None:
     comparison_group.add_argument(
         "--compare-query-softmax", action="store_true", help="compare QuerySoftMax on 44 and 58 features"
     )
+    comparison_group.add_argument("--query-softmax", action="store_true", help="train QuerySoftMax on the selected features")
     parser.add_argument("--without-history", action="store_true", help="exclude all viewing history features")
+    parser.add_argument("--without-view-recency", action="store_true", help="exclude the two hours-since-view fields")
     parser.add_argument("--active-searches-only", action="store_true", help="train only on searches with at least one action")
     parser.add_argument("--search-context", action="store_true", help="add extended text and relative search context")
     parser.add_argument("--blink", action="store_true", help="add five frozen Blink multilingual embedding similarities")
@@ -505,6 +511,8 @@ def main() -> None:
     suffix = f"-{feature}" if feature else ""
     if args.without_history:
         suffix += "-without-history"
+    if args.without_view_recency:
+        suffix += "-without-view-recency"
     if args.extended_text:
         suffix += "-extended-text"
     if args.morphology:
@@ -535,6 +543,8 @@ def main() -> None:
         suffix += "-fixed-ensemble"
     if args.compare_query_softmax:
         suffix += "-query-softmax"
+    if args.query_softmax:
+        suffix += "-query-softmax-single"
     if args.checkpoints:
         suffix += f"-curve-{args.iterations}"
     if args.learning_rate != DEFAULT_LEARNING_RATE:
@@ -577,6 +587,8 @@ def main() -> None:
             compare_query_softmax=args.compare_query_softmax,
             model_scores_output=args.model_scores_output,
             task_type=args.task_type,
+            query_softmax=args.query_softmax,
+            without_view_recency=args.without_view_recency,
         )
         content = json.dumps(report, indent=2, allow_nan=False)
         output.parent.mkdir(parents=True, exist_ok=True)
