@@ -1,0 +1,31 @@
+{
+  "days": [
+    8,
+    9,
+    10,
+    11,
+    12
+  ],
+  "shards": 1,
+  "shard_seed": 42,
+  "components": [
+    {
+      "path": "artifacts\\context-research\\test-qsm-causal-depth4-800\\scores-1-800.pkl",
+      "column": "score",
+      "transform": null,
+      "weight": 0.35
+    },
+    {
+      "path": "artifacts\\context-research\\test-multi-causal-600\\scores-1-600.pkl",
+      "column": "score",
+      "transform": "log",
+      "weight": 0.35
+    },
+    {
+      "path": "artifacts\\context-research\\test-qsm-current-idcg-650\\scores-1-650.pkl",
+      "column": "score",
+      "transform": null,
+      "weight": 0.3
+    }
+  ]
+}

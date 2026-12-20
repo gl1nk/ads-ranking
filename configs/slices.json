@@ -1,0 +1,59 @@
+{
+  "days": [
+    8,
+    9,
+    10,
+    11,
+    12
+  ],
+  "shards": 1,
+  "shard_seed": 42,
+  "components": [
+    {
+      "path": "artifacts\\context-research\\test-qsm-batch-plus-depth4-1100\\scores-1-1100.pkl",
+      "column": "score",
+      "transform": null,
+      "weight": 0.48999999999999994,
+      "weight_with_context": 0
+    },
+    {
+      "path": "artifacts\\context-research\\test-pair-causal-rich-650\\scores-1-650.pkl",
+      "column": "score",
+      "transform": null,
+      "weight": 0.21,
+      "weight_with_context": 0
+    },
+    {
+      "path": "artifacts\\context-research\\test-qsm-batch-all-idcg-650\\scores-1-650.pkl",
+      "column": "score",
+      "transform": null,
+      "weight": 0.3,
+      "weight_with_context": 0
+    },
+    {
+      "path": "artifacts\\context-research\\test-qsm-causal-depth4-800\\scores-1-800.pkl",
+      "column": "score",
+      "transform": null,
+      "weight": 0,
+      "weight_with_context": 0.255
+    },
+    {
+      "path": "artifacts\\context-research\\test-qsm-batch-dynamics-active-600\\scores-1-600.pkl",
+      "column": "score",
+      "transform": null,
+      "weight": 0,
+      "weight_with_context": 0.595
+    },
+    {
+      "path": "artifacts\\ensemble-submission-v3\\ensemble-test-scores.csv",
+      "column": "score",
+      "weight": 0,
+      "weight_with_context": 0.15
+    }
+  ],
+  "gate": "later",
+  "batch_adjustment": {
+    "weight": 5,
+    "supplement": 1.2
+  }
+}
